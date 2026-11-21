@@ -38,8 +38,13 @@ boundaries, not compatibility guarantees for retired protocols.
   its Docker engine reports and the `--cpus` and `--memory` cap of
   `devboxes runner listen`, and the platform that engine runs. `listen`
   refuses to start on an engine whose architecture has no platform, and the
-  API keeps the platform of each Runner's latest claim. Each schema is its route's `response`, which the API
-  validates, and what `devboxes runner` parses. A Run's `status` and a claimed
+  API keeps the platform of each Runner's latest claim. Every request of the CLI
+  names its version in its User-Agent, `devboxesUserAgent`, and the API keeps
+  the version of each Runner's latest claim, which runners.list and a Run's
+  Runner in sessions.inspect show. A claim whose User-Agent names no version
+  records it as unknown, and the claim answers as any other. Each schema is its
+  route's `response`, which the API validates, and what `devboxes runner`
+  parses. A Run's `status` and a claimed
   Task's `machineSize` and `platform` are text there: `listen` reports a
   claimed Task with a value it doesn't know as a start failure with the install
   link, and leaves a Task it already runs, and its executor, as they are. An answer that
