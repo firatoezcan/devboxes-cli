@@ -336,7 +336,7 @@ teammate's pull request branch and branch protection or a ruleset that the App
 cannot bypass forbids its direct updates, the API moves the Session to its own
 branch. The executor pushes once more after any failed push. When the branch
 already holds the pushed commit, before or after GitHub's refusal, the API
-records it without updating the branch. When a work or fix Run pauses at its
+records it without updating the branch. When a Run or fix step pauses at its
 model account's usage limit before its publish node runs, the executor runs that
 node before it saves the checkpoint. The node commits the uncommitted changes as
 `Pause at the <provider> usage limit: checkpoint of <Session title>` and pushes
@@ -410,14 +410,14 @@ behavior. Do not add tests that pin protocol values.
 
 ## Tool cache
 
-A work or fix Run restores its Project's tool cache after the repository
+A Run or fix step restores its Project's tool cache after the repository
 checkout and before any node. After its last node it takes its final checkpoint
 first and then saves the paths that changed. A SIGTERM interrupts the save, and
 the API refuses the save of a cancelled Run. `/tool-cache` returns each cached
 home path with a signed read URL for its current archive on the executor's
 platform. `/tool-cache-upload` signs an archive's upload, and `/tool-cache-ack`
 makes it the path's current archive only while the archive the Run restored, or
-the absence of one, is still current. Review and recheck Runs get no paths.
+the absence of one, is still current. Review and recheck steps get no paths.
 A Runner Task's paths come back `mounted`, without archives or a limit: the
 claim answer gives the Runner the Organization and the Project's paths, and the
 Runner keeps each path in a Docker volume on its machine named by the
