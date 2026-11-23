@@ -83,7 +83,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
   const describe = program
     .command("describe")
     .description(
-      "Show one application command's manual: its input schema, its response schema, each way it can fail in one line, and its authority contract, which says who may call it and, for an elevated write, its elevation level.",
+      "Show one application command's manual: its input schema, its response schema, a line for each way it can fail, and its authority contract, which says who may call it and, for an elevated write, its elevation level.",
     )
     .argument(
       "<operationId>",
