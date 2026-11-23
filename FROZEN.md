@@ -23,7 +23,7 @@ boundaries, not compatibility guarantees for retired protocols.
   environment and the executor drain time. The public CLI source carries it.
   `packages/protocol/src/managed-task-runtime.ts` defines the managed Task's
   Pod beside it: the egress proxy, the database proxy's port for each engine,
-  and executor-bootstrap's executor path, variables and exit code.
+  and executor-bootstrap's executor and tmp paths.
   `packages/protocol/src/runner-heartbeat.ts` defines the Runner heartbeat
   expiry that the API and the executor share.
 - `packages/protocol/src/task-environment.ts` defines the environment
@@ -127,10 +127,8 @@ boundaries, not compatibility guarantees for retired protocols.
   verifies Claude Code's npm tarball and the binary in it against the SHA-512
   values that `apps/firops-api/src/execution/claude-code-artifact.ts` pins. An
   executor download that receives no data for 30 seconds fails with Bun's
-  TimeoutError. A managed Task's `executor-bootstrap` init container then exits with
-  `executorDownloadStalledExitCode` and names the host and the bound in its
-  termination message, which the Run's error quotes. Any other failure exits 1
-  without a termination message.
+  TimeoutError. Managed Tasks stage the compiled executor from the API image
+  instead of downloading it over HTTPS.
 - `apps/elysia-opencode/src/executor/launcher.ts` owns the launchers that run
   the agent's processes and file operations, and a Claude subscription Run's
   Claude Code, each at its own uid, away from the executor's.
