@@ -336,21 +336,25 @@ listener therefore forwards only a push whose one command creates that ref at
 the commit the publish node pushes. When GitHub refuses the update of a
 teammate's pull request branch and branch protection or a ruleset that the App
 cannot bypass forbids its direct updates, the API moves the Session to its own
-branch. The executor pushes once more after any failed push. When the branch
-already holds the pushed commit, before or after GitHub's refusal, the API
-records it without updating the branch. When a Run or fix step pauses at its
-model account's usage limit before its publish node runs, the executor runs that
-node before it saves the checkpoint. The node commits the uncommitted changes as
-`Pause at the <provider> usage limit: checkpoint of <Session title>` and pushes
-to `refs/devboxes/checkpoint/<Run>/<UUID>` instead of the push ref. With nothing
-to push, the node is skipped. The API publishes that ref to the Session's branch
-in the same way but opens no pull request. A Run that starts from such a
-checkpoint owes the pull request until a Run after the paused one pushes, or
-records a pull request or GitHub's refusal of one: when its publish node
-succeeds without a push and the Session's branch is still at the checkpoint,
-the API records the branch's open pull request or opens one
-with the Session's title. A failed request to GitHub there records nothing and
-does not fail the node, so the next such Run tries again.
+branch and publishes the pushed commit there in the same push. When GitHub
+refuses to store the push ref, the API answers 503 `PUSH_REF_REFUSED`. The
+executor pushes again, with backoff, only after a failure that
+`transientFailure` names, either the API's answer or the error of the push's
+request to the API, and any other failure fails the node. When the
+branch already holds the pushed commit, the API records it without updating the
+branch. When a Run or fix step pauses at its model account's usage limit before
+its publish node runs, the executor runs that node before it saves the
+checkpoint. The node commits the uncommitted changes as `Pause at the <provider>
+usage limit: checkpoint of <Session title>` and pushes to
+`refs/devboxes/checkpoint/<Run>/<UUID>` instead of the push ref. With nothing to
+push, the node is skipped. The API publishes that ref to the Session's branch in
+the same way but opens no pull request. A Run that starts from such a checkpoint
+owes the pull request until a Run after the paused one pushes, or records a pull
+request or GitHub's refusal of one: when its publish node succeeds without a
+push and the Session's branch is still at the checkpoint, the API records the
+branch's open pull request or opens one with the Session's title. A failed
+request to GitHub there records nothing and does not fail the node, so the next
+such Run tries again.
 
 Every `/nodes` answer carries `pullRequest`: the number of the pull request
 that the Run's publication recorded, or null. Once the publish node succeeds,
