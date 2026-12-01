@@ -76,11 +76,6 @@ const promptText = async (message: string) => {
   return entered.trim();
 };
 
-/**
- * Signs out the account session `token` names at `origin`, and answers how that failed: with the
- * HTTP `status` it returned, or with none when no answer came. A 401 is no failure: it means the
- * server already ended that session.
- */
 const signOut = async (origin: string, token: string) => {
   try {
     const { error } = await createAuthClient({
@@ -99,18 +94,11 @@ const signOut = async (origin: string, token: string) => {
   }
 };
 
-/** How a sign-out failed, in words that follow "signing it out" or "Sign-out". */
 const signOutFailure = ({ status }: { status: number | null }) =>
   status === null ? "got no answer" : `returned HTTP ${status}`;
 
-/** The session a saved token names, whether it holds the raw token or its signed cookie value. */
 const sessionOf = (token: string) => decodeURIComponent(token).split(".")[0];
 
-/**
- * Saves `token` as this computer's account session, or none, and then signs out the session it
- * replaces, which no device holds any more. A sign-out that fails leaves the new sign-in saved and
- * leaves the command's answer a warning naming the command that ends the earlier session.
- */
 const replaceSession = async (context: AccountContext, token: string | undefined) => {
   const replaced = context.config.sessionToken;
   if (token) context.config.sessionToken = token;
@@ -122,10 +110,6 @@ const replaceSession = async (context: AccountContext, token: string | undefined
     context.warning = `The earlier sign-in on this computer is still signed in, since signing it out ${signOutFailure(failed)}. End it with account.sign-out-device; account.devices lists it.`;
 };
 
-/**
- * What a sign-in answers under --json: the account it signed in, the second factor it needs, or that
- * it emailed a code to pipe into the next command.
- */
 type SignInAnswer =
   | { user: unknown; signedIn: true }
   | { signedIn: false; twoFactorRequired: true; twoFactorMethods: string[] }
@@ -139,7 +123,6 @@ const deviceCodeSchema = Type.Object({
   interval: Type.Number(),
 });
 
-/** The endpoint that verifies a second-factor `code`: an authenticator's 6 digits, or else a backup code. */
 const secondFactorPath = (code: string) =>
   /^\d{6}$/.test(code) ? "/two-factor/verify-totp" : "/two-factor/verify-backup-code";
 
@@ -161,10 +144,6 @@ const authenticationResponse = async (
   const cookies = context.config.cookieJar
     ? CookieJar.deserializeSync(context.config.cookieJar)
     : new CookieJar();
-  /**
-   * The values redacted from an answer: session tokens, HttpOnly cookies, and a refused request's
-   * strings. A page reads the other cookies, such as the last sign-in method, so they are no secret.
-   */
   const secrets = [context.config.sessionToken];
   let result: { status: number; data: JsonValue } | undefined;
   const client = createAuthClient({
@@ -315,7 +294,6 @@ export const addAuthenticationCommands = (program: Command) => {
             (entry.method === "password") === (action === "signup" || !!options.passwordStdin),
       );
       const context = await loadAccountContext(options);
-      /** Writes the sign-in's answer, as `json` or as `text`, with the warning a step left. */
       const answer = async (json: SignInAnswer, text: string) => {
         const { warning } = context;
         await writeOutput(

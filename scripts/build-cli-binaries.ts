@@ -3,9 +3,6 @@ import { join } from "node:path";
 
 import { $ } from "bun";
 
-// Mirrors the daemon release script (apps/elysia-opencode/scripts/
-// build-daemon-release.ts): every build passes an explicit --target so the
-// artifact's platform never silently depends on the publishing machine.
 const platformTargets = {
   "linux/amd64": "bun-linux-x64-baseline",
   "linux/arm64": "bun-linux-arm64",
@@ -62,9 +59,6 @@ await mkdir(outdir, { recursive: true });
 for (const platform of platforms) {
   const target = platformTargets[platform];
   const filename = platform.startsWith("windows/") ? "devboxes.exe" : "devboxes";
-  // The default non-Windows build keeps the package bin path (dist/devboxes).
-  // Cross-platform artifacts use a deterministic platform directory so release
-  // automation never has to infer a path from the runner architecture.
   const outfile =
     requestedPlatform === undefined &&
     platform === hostPlatform() &&

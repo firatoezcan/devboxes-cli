@@ -29,7 +29,6 @@ const registeredSchema = Type.Object({
   token: Type.String({ minLength: 1 }),
 });
 
-/** Whether the API at `origin` accepts the Runner key `token`. */
 const keyWorks = async (origin: string, token: string) => {
   try {
     await requestJson({ origin, token }, "/api/internal/execution/runners/identify", {});
@@ -41,17 +40,11 @@ const keyWorks = async (origin: string, token: string) => {
   }
 };
 
-/** The API a Runner listens to: `--api`, or the one the saved account names. */
 const listenOrigin = async (options: { api?: string; config?: string }) =>
   options.api
     ? apiOrigin(options.api)
     : apiOrigin((await loadAccountContext(options)).config.apiBaseUrl);
 
-/**
- * Saves the key of a Runner that the dashboard registered where `runner add` saves one, so
- * `runner listen` finds it like any other. The person pastes it at a hidden prompt in a terminal, or
- * pipes it in. devboxes must accept it.
- */
 const saveRegisteredKey = async (origin: string, tokenFile: string) => {
   const pasted = asksInTerminal(false)
     ? await answered(password({ message: "Paste the Runner key", output: process.stderr }))
@@ -70,14 +63,6 @@ const saveRegisteredKey = async (origin: string, tokenFile: string) => {
   await writeSecretFile({ path: tokenFile, contents: `${token}\n`, tmpPrefix: "token." });
 };
 
-/**
- * Runs the Runner. Bun uploads its crash reports on macOS and Windows unless DO_NOT_TRACK is set
- * when the process starts, so there the CLI starts again as `devboxes <args>` with it. Windows has
- * no execve, and its console sends Ctrl+C to the listener too. A forwarded signal would end the
- * listener before it drains, so the first process ignores SIGINT and only outlives the listener.
- * Once listen returns, it has waited for every Task start, and only a download of the next executor
- * can still run, so the process exits.
- */
 const runRunner = async (
   args: string[],
   options: {
@@ -118,7 +103,6 @@ const runRunner = async (
   process.exit(0);
 };
 
-/** A command-line value that must be a number above 0. */
 const positiveNumber = (value: string) => {
   const number = Number(value);
   if (!(number > 0)) throw new InvalidArgumentError("Give a number above 0.");

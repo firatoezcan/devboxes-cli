@@ -16,14 +16,12 @@ import {
   type CommandConnection,
 } from "./commands";
 
-/** Signs the person in again with `devboxes login` under `options`. */
 export type LogIn = (options: Pick<DevboxesCliOptions, "config" | "api">) => Promise<void>;
 
 const inspectedAccountSchema = Type.Object({
   account: Type.Object({ id: Type.String(), email: Type.String() }),
 });
 
-/** The account that `connection` acts as. */
 const accountOf = async (connection: CommandConnection) => {
   const { data } = await requestJson(connection, "/api/commands/account/inspect", {});
   return parseResponse(inspectedAccountSchema, data, "account.inspect").account;
@@ -31,13 +29,11 @@ const accountOf = async (connection: CommandConnection) => {
 
 export type AccountContext = DevboxesContext & {
   config: DevboxesContext["config"] & { apiBaseUrl: string };
-  /** What a step of the command warns its answer about, such as a sign-in it couldn't end. */
   warning?: string;
 };
 
 const printableToken = /^[\x21-\x7e]+$/;
 
-/** The API origin that --api or DEVBOXES_API_URL selects, or else `fallback`. */
 const selectedApi = (api: string | undefined, fallback: string | undefined) => {
   const selected = api ?? process.env.DEVBOXES_API_URL ?? fallback;
   if (selected === undefined)
@@ -67,11 +63,6 @@ export const loadAccountContext = async (
   return { ...context, config: { ...config, apiBaseUrl: `${origin}/api` } };
 };
 
-/**
- * The connection a command uses: DEVBOXES_TOKEN's delegation, or the saved account session. At a
- * terminal, `logIn` lets an account session sign in again when a change needs a recent sign-in; the
- * change is sent again only when the same account signed in.
- */
 export const loadCommandConnection = async (
   options: Pick<DevboxesCliOptions, "config" | "api"> & { json?: boolean },
   logIn?: LogIn,

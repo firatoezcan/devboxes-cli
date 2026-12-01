@@ -88,10 +88,6 @@ const unusedOrigin = "http://127.0.0.1:9";
 const listen = ["--json", "--api", "https://api.example.com", "runner", "listen"];
 const everyRole = ["owner", "admin", "member", "reviewer", "viewer"];
 
-/**
- * A command catalog as the API serves it at /api/openapi/json: each of `operations` is the POST at
- * its command path. An operation that names no summary or responses gets "Run the command" and none.
- */
 const catalog = <Operation extends { operationId: string }>(...operations: Operation[]) => ({
   openapi: "3.0.3",
   paths: Object.fromEntries(
@@ -102,10 +98,6 @@ const catalog = <Operation extends { operationId: string }>(...operations: Opera
   ),
 });
 
-/**
- * An MCP client of `devboxes mcp`, run with `args` before `mcp` and with `env` beside PATH. Disposing
- * of it ends the server.
- */
 const mcpClient = async (env: Record<string, string>, args: string[] = []) => {
   const client = new Client({ name: "devboxes-cli-test", version: "1.0.0" });
   await client.connect(
@@ -119,10 +111,6 @@ const mcpClient = async (env: Record<string, string>, args: string[] = []) => {
   return Object.assign(client, { [Symbol.asyncDispose]: () => client.close() });
 };
 
-/**
- * Runs the CLI in a pseudo-terminal, with an `open` and an `xdg-open` on PATH that only record
- * their calls. TERM names a color terminal, so clack colors its prompts as it does under CI.
- */
 const inTerminal = async (args: string[], env: Record<string, string>) => {
   const bin = await mkdtemp(join(fixtureDirectory, "bin-"));
   const opened = join(bin, "opened");
@@ -143,11 +131,6 @@ const inTerminal = async (args: string[], env: Record<string, string>) => {
       },
     },
   });
-  /**
-   * Whether the prompt clack draws last (◆) shows `text` and came after the prompt the previous
-   * answer closed (◇), so keys typed now reach it and not the previous prompt, which can still be
-   * open. clack colors its symbols, so `text` is found in the prompt's frame, never with a symbol.
-   */
   const prompting = (text: string) => {
     const active = screen.lastIndexOf("◆");
     return (
@@ -163,7 +146,6 @@ const inTerminal = async (args: string[], env: Record<string, string>) => {
         await Bun.sleep(50);
       return screen.includes(text);
     },
-    /** Types `keys`, which end by submitting, into the next prompt that shows `text`. */
     answer: async (text: string, keys: string) => {
       for (let waited = 0; !prompting(text); waited += 25) {
         if (waited >= 10_000) throw new Error(`No open prompt shows "${text}":\n${screen}`);
@@ -346,8 +328,6 @@ describe("devboxes invoke", () => {
   const traceparents: (string | null)[] = [];
   const apiTraceresponse = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
   const authorizations: (string | null)[] = [];
-  // About 150 KB of output, like the Production failure. Bun writes 256 KiB and more another way.
-  // Each text starts with a C1 control sequence, which JSON.stringify leaves unescaped.
   const events = Array.from({ length: 600 }, (_, index) => ({
     index,
     text: `\u009b1m${"x".repeat(200)}`,
@@ -519,8 +499,6 @@ describe("devboxes invoke", () => {
     expect(JSON.parse(json.stdout).data.warning).toBe(warning);
   });
 
-  // Bun.spawn gives a child a socket pair, so the CLI writes into a shell pipe to cat instead. The
-  // test reads cat a second after the API answered, so the CLI's write meets a full pipe.
   it("writes output larger than a pipe buffer exactly once to a reader that starts late", async () => {
     await writeFile(dispatchInput, "{}");
     const outputFile = join(fixtureDirectory, "events.json");
@@ -594,7 +572,6 @@ describe("devboxes invoke", () => {
 });
 
 describe("devboxes commands", () => {
-  /** A served operation, whose contract may hold values and fields this CLI doesn't know. */
   type Operation = {
     operationId: string;
     summary: string;
@@ -624,10 +601,6 @@ describe("devboxes commands", () => {
     "x-devboxes": { effect: "read", roles: [], authority: "Signed-in account" },
     responses: {},
   };
-  /**
-   * Serves `operations` at their command paths and answers every command call with the path it
-   * called, and runs the CLI with `args` against it.
-   */
   const run = async (operations: Operation[], args: string[]) => {
     using api = Bun.serve({
       hostname: "127.0.0.1",
@@ -1510,7 +1483,6 @@ describe("devboxes runner add", () => {
     expect(cli.screen()).not.toContain(token);
   });
 
-  /** Waits until `file` exists, at most 10 seconds. */
   const saved = async (file: string) => {
     for (let waited = 0; !(await Bun.file(file).exists()) && waited < 10_000; waited += 50)
       await Bun.sleep(50);
@@ -1654,7 +1626,6 @@ describe("devboxes runner listen", () => {
   const runnerTokenFile = join(fixtureDirectory, "runner-token");
   const engine = { name: "Test Engine", gateway: "127.0.0.1" };
   const fixtureDocker = { DOCKER_HOST: `unix://${join(fixtureDirectory, "docker.sock")}` };
-  /** The executors on the fake engine, by id, as Docker inspects them. */
   const containers = new Map<
     string,
     {
@@ -1664,11 +1635,8 @@ describe("devboxes runner listen", () => {
       Config: { Env: string[]; Labels: Record<string, string> };
     }
   >();
-  /** The Runner the fake API says the listener's key belongs to (`/identify`). */
   const fixtureRunnerId = "runner-fixture";
-  /** Every call the Runner made to change a container on the fake engine. */
   const containerChanges: string[] = [];
-  /** How many image pulls the Runner asked the fake engine for. */
   let imagePulls = 0;
   const docker = Bun.serve({
     unix: join(fixtureDirectory, "docker.sock"),
@@ -1731,18 +1699,12 @@ describe("devboxes runner listen", () => {
   const until = async (condition: () => boolean) => {
     while (!condition()) await Bun.sleep(50);
   };
-  /** A current executor that the fake API answering `request` doesn't serve. */
   const absentExecutor = (request: Request) => ({
     sha256: "0".repeat(64),
     version: "test",
     url: `${new URL(request.url).origin}/executor`,
   });
   const wakeFrame = new TextEncoder().encode("event: wake\ndata: null\n\n");
-  /**
-   * Starts `devboxes runner listen` against the fake API at `origin`, through a front that serves
-   * the Runner's events stream as the API does, with a `wake` as it opens and each one `wake` sends,
-   * and passes every other request on to `origin`.
-   */
   const spawnListener = async (
     origin: string,
     env: Record<string, string | undefined> = {},
@@ -1803,7 +1765,6 @@ describe("devboxes runner listen", () => {
     return {
       listener,
       output,
-      /** Sends every open events stream of the listener a `wake`. */
       wake: () => {
         for (const stream of streams) stream.enqueue(wakeFrame);
       },
@@ -2060,7 +2021,6 @@ describe("devboxes runner listen", () => {
     });
   }, 60_000);
 
-  /** Task `taskId`'s executor that ran and stopped, or that exists without having started. */
   const executor = (taskId: string, state: "exited" | "created") => ({
     Id: `devboxes-task-${taskId}`,
     Config: {
@@ -3222,7 +3182,6 @@ describe("devboxes after a refusal for an old sign-in", () => {
   });
   afterAll(() => api.stop(true));
   const rename = join(fixtureDirectory, "rename.json");
-  /** A saved account config whose session is too old for the change it makes. */
   const staleAccount = async (name: string) => {
     const config = join(fixtureDirectory, name);
     await writeFile(

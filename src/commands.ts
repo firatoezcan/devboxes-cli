@@ -16,35 +16,14 @@ import Value from "typebox/value";
 
 import { cliUserAgent } from "./api";
 
-/**
- * `organizationId` is the one Organization the token is bound to, such as a Chat turn's. Every
- * command that takes an `organizationId` receives it in place of the one its input names.
- */
 export type CommandConnection = {
   origin: string;
   token: string;
-  /** Set for DEVBOXES_TOKEN's delegation, which runs only commands without `delegable: false`. */
   delegation?: true;
   organizationId?: string;
-  /** Headers every request sends besides the ones `requestJson` sets. */
   headers?: Record<string, string>;
-  /**
-   * Saves the session token a response hands over in `set-auth-token`, which replaces the account
-   * session's when the change ends that session, as turning on two-factor authentication does.
-   */
   saveToken?: (token: string) => Promise<void>;
-  /**
-   * Signs the person at the terminal in again and answers the new session token, for an account
-   * session that may ask: `requestJson` then sends a request refused with SESSION_NOT_FRESH once more.
-   */
   signInAgain?: () => Promise<string>;
-  /**
-   * Asks the person at the terminal, in one pass, for the Blueprint inputs that a request lacks a
-   * usable value for, and answers the values by name: `requestJson` then sends a request refused
-   * with BLUEPRINT_INPUT_MISSING or BLUEPRINT_INPUT_TYPE once more, when each listed input comes
-   * from the dispatch, whose value goes in `inputs`, or is the issue the work is linked to, whose
-   * value goes in `issue`.
-   */
   askInputs?: (
     unresolved: Static<typeof askableInputsSchema>["inputs"],
   ) => Promise<Record<string, JsonValue>>;
@@ -52,7 +31,6 @@ export type CommandConnection = {
 
 const scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
 
-/** The part of JSON Schema that the API's command input schemas use. A writeOnly string is a secret. */
 const fieldSchema = Type.Cyclic(
   {
     Field: Type.Object({
@@ -76,7 +54,6 @@ const requestSchema = Type.Object({
   content: Type.Object({ "application/json": Type.Object({ schema: fieldSchema }) }),
 });
 
-/** The input schema `operation` advertises, or undefined for an operation without input. */
 export const commandInputSchema = (operation: CatalogCommand): Field | undefined => {
   if (operation.requestBody === undefined) return undefined;
   if (!Value.Check(requestSchema, operation.requestBody))
@@ -111,7 +88,6 @@ const inputsBodySchema = Type.Object({
 const systemErrorSchema = Type.Object({ code: Type.String() });
 export type CommandDescription = {
   commands: CatalogCommand[];
-  /** The commands whose contract this CLI can't read, each with what in it doesn't parse. */
   unreadable: { operationId: string; problem: string }[];
 };
 type RequestCorrelation = { traceId: string | null; requestId: string | null };
@@ -121,10 +97,6 @@ type CommandResponse = {
 } & RequestCorrelation;
 
 const namedAccount = Type.Object({ accountId: Type.String(), label: Type.String() });
-/**
- * What a MODEL_ACCOUNT_PAUSED refusal's details name for a person at a terminal: the paused
- * `account`, and the other `accounts` that run the same model now. Its message names none.
- */
 const pausedAccounts = Type.Object({
   account: Type.Optional(namedAccount),
   accounts: Type.Optional(Type.Array(namedAccount)),
@@ -154,7 +126,6 @@ export class CommandError extends Error {
     );
   }
 
-  /** A serialization conflict commits nothing, so the same command can be sent again. */
   get retryable() {
     return this.code === "CONCURRENT_MODIFICATION";
   }
@@ -194,10 +165,6 @@ export class CommandError extends Error {
 
 const w3cTraceContext = new W3CTraceContextPropagator();
 
-/**
- * The caller's W3C trace from TRACEPARENT. Without one the CLI sends no traceparent, so the API
- * starts each request's trace, and a result reports the trace the API names in its traceresponse.
- */
 const callerTrace = w3cTraceContext.extract(
   ROOT_CONTEXT,
   { traceparent: process.env.TRACEPARENT },
@@ -246,13 +213,8 @@ export const credentialSafeJson = (
   );
 };
 
-/**
- * What the CLI tells a person when it can't read or act on what the API answered. Production always
- * runs the newest API, so the CLI is the one to update.
- */
 export const installCurrentCli = "Install the current CLI from https://devboxes.ai/install.";
 
-/** The refusal of an API answer that this CLI can't read, naming the `answer` and its `problems`. */
 export const unreadableAnswer = (
   answer: string,
   problems: string,
@@ -264,7 +226,6 @@ export const unreadableAnswer = (
     { correlation },
   );
 
-/** The `endpoint` response as `schema` declares it, or a refusal that names every problem. */
 export const parseResponse = <Schema extends TSchema>(
   schema: Schema,
   data: JsonValue,
@@ -349,7 +310,6 @@ export const requestJson = async (
   throw refusalOf(error, correlation);
 };
 
-/** The command error of the API's refusal `error`, or one that names its HTTP status. */
 const refusalOf = (
   error: { status: number },
   correlation: { traceId: string | null; requestId: string | null },
@@ -366,11 +326,6 @@ const refusalOf = (
         { status: error.status, correlation },
       );
 
-/**
- * Reads the server-sent events of `path` on `connection`'s API until the stream ends, and hands
- * `onEvent` each event's name as it arrives. It reads no event's data, so nothing of an answer can
- * reach the output. A refusal throws its command error, as `requestJson`'s does.
- */
 export const readServerEvents = async (
   connection: CommandConnection,
   path: string,
@@ -399,23 +354,14 @@ export const readServerEvents = async (
   if (error) throw refusalOf(error, { traceId: null, requestId: null });
 };
 
-/** Whether the CLI may ask in the terminal: outside --json, with stdin and stderr on a terminal. */
 export const asksInTerminal = (json: boolean | undefined) =>
   !json && process.stdin.isTTY && process.stderr.isTTY;
 
-/**
- * `value` as an HTTP or HTTPS URL, or null. The CLI opens no other URL in a browser, because the
- * operating system hands any other scheme to whatever handler it has for it.
- */
 export const httpUrl = (value: string) => {
   const url = URL.parse(value);
   return url && ["http:", "https:"].includes(url.protocol) ? url : null;
 };
 
-/**
- * Opens `url`, an HTTP or HTTPS URL from `httpUrl`, in the default browser, or asks the person to
- * open it when that fails.
- */
 export const openInBrowser = (url: URL) => {
   try {
     Bun.spawn(
@@ -431,13 +377,6 @@ export const openInBrowser = (url: URL) => {
   }
 };
 
-/**
- * Writes command output to stdout and resolves once stdout accepted all of it. All CLI output goes
- * through `process.stdout`, which the entrypoint, Commander, and the MCP transport also write to.
- * Once `process.stdout` exists, `Bun.write(Bun.stdout, ...)` restarts from the first byte when a
- * pipe fills, so a slow reader receives the first 64 KiB twice. The output is written as bytes, which
- * the entrypoint's ANSI filter passes through, so a result's text keeps its C1 control characters.
- */
 export const writeOutput = (text: string) =>
   new Promise<void>((resolve, reject) =>
     process.stdout.write(Buffer.from(text), (error) => (error ? reject(error) : resolve())),
@@ -483,10 +422,6 @@ export const describeCommands = async (
 
 const manualSchema = Type.Record(Type.String(), JsonValueSchema);
 
-/**
- * The manual of `command` as the API serves it, short unless `full` asks for every failure with its
- * details schemas (DEC-one-short-manual). The CLI passes on any JSON object as it is.
- */
 export const readCommandManual = async (
   connection: CommandConnection,
   command: string,
@@ -499,12 +434,6 @@ export const readCommandManual = async (
   return manual;
 };
 
-/**
- * The compact command list that `devboxes commands --json` and `devboxes_describe` without a
- * command give: each command's operationId, effect and summary, and each command whose contract this
- * CLI can't read, with the install link (DEC-mcp-compact-discovery). A command's manual gives the
- * rest.
- */
 export const commandList = ({ commands, unreadable }: CommandDescription) => ({
   commands: commands.map((operation) => ({
     operationId: operation.operationId,
@@ -519,11 +448,6 @@ export const commandList = ({ commands, unreadable }: CommandDescription) => ({
   }),
 });
 
-/**
- * The advertised command `command`, or a refusal of a command the API does not advertise or whose
- * contract this CLI can't read. It reads no components, so invoking a command never fails on them
- * (DEC-clients-fail-only-on-what-they-use).
- */
 export const advertisedCommand = (
   { commands, unreadable }: CommandDescription,
   command: string,
@@ -557,10 +481,6 @@ export const invokeCommand = async (
   return requestJson(connection, operation.path, input);
 };
 
-/**
- * A devboxes command tool. Its run refuses input that `input` rejects, and returns that refusal or a
- * command failure as an error result the agent reads.
- */
 export const commandTool = <Input extends TObject, Result>(
   name: string,
   description: string,
@@ -584,12 +504,6 @@ export const commandTool = <Input extends TObject, Result>(
   },
 });
 
-/**
- * The devboxes command tools, describe and invoke, which `devboxes mcp` serves over stdio and the
- * Chat native host runs in its own process. A listing or an invocation reads the advertised
- * commands with `readCommands`, which by default asks the API again; a command's manual comes from
- * the API on each call.
- */
 export const devboxesCommandTools = (
   connection: CommandConnection,
   readCommands = describeCommands,

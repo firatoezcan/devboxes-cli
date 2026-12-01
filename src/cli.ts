@@ -9,7 +9,6 @@ import type { LogIn } from "./connection";
 import { addAccountCommands } from "./devboxes";
 import { addRunnerCommands } from "./runner/runner";
 
-/** Runs `devboxes login` again under the same --config and --api, for a change that needs it. */
 const logInAgain: LogIn = async ({ config, api }) => {
   process.stderr.write("This change needs a recent sign-in. Sign in again to continue.\n");
   await createDevboxesCommand().parseAsync(
@@ -61,11 +60,6 @@ export const createDevboxesCommand = () => {
 };
 
 if (import.meta.main) {
-  /**
-   * Bun's util.styleText colors unconditionally, where Node checks the stream, so a write to a
-   * stream that is not a terminal drops its ANSI codes. FORCE_COLOR opts back in. Buffer writes pass
-   * as they are.
-   */
   const forceColor = process.env.FORCE_COLOR;
   for (const stream of [process.stdout, process.stderr]) {
     if (stream.isTTY || (forceColor && forceColor !== "0" && forceColor !== "false")) continue;
