@@ -105,7 +105,7 @@ boundaries, not compatibility guarantees for retired protocols.
   summaries and narrowed argument schemas, and `/capability` runs one. It is
   the authority for a capability's `nodes`: in a Run that carries a workspace,
   it refuses a call with `CAPABILITY_NOT_IN_STEP` unless one of those agent
-  nodes runs. A Review or recheck runs no step, so `nodes` does not apply there.
+  nodes runs. A Review's check runs no step, so `nodes` does not apply there.
   The executor names those steps to the agent and refuses the call outside them
   before it reaches the API.
 - `apps/firops-api/src/execution/tool-cache.ts` owns the tool cache callbacks:
@@ -342,7 +342,7 @@ executor pushes again, with backoff, only after a failure that
 `transientFailure` names, either the API's answer or the error of the push's
 request to the API, and any other failure fails the node. When the
 branch already holds the pushed commit, the API records it without updating the
-branch. When a Run or fix step pauses at its model account's usage limit before
+branch. When a Run or work turn pauses at its model account's usage limit before
 its publish node runs, the executor runs that node before it saves the
 checkpoint. The node commits the uncommitted changes as `Pause at the <provider>
 usage limit: checkpoint of <Session title>` and pushes to
@@ -417,14 +417,14 @@ behavior. Do not add tests that pin protocol values.
 
 ## Tool cache
 
-A Run or fix step restores its Project's tool cache after the repository
+A Run or work turn restores its Project's tool cache after the repository
 checkout and before any node. After its last node it takes its final checkpoint
 first and then saves the paths that changed. A SIGTERM interrupts the save, and
 the API refuses the save of a cancelled Run. `/tool-cache` returns each cached
 home path with a signed read URL for its current archive on the executor's
 platform. `/tool-cache-upload` signs an archive's upload, and `/tool-cache-ack`
 makes it the path's current archive only while the archive the Run restored, or
-the absence of one, is still current. Review and recheck steps get no paths.
+the absence of one, is still current. A Review's checks get no paths.
 A Runner Task's paths come back `mounted`, without archives or a limit: the
 claim answer gives the Runner the Organization and the Project's paths, and the
 Runner keeps each path in a Docker volume on its machine named by the
