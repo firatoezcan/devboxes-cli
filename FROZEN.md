@@ -22,8 +22,8 @@ boundaries, not compatibility guarantees for retired protocols.
   layout: the uids and gid, the home and workspace paths, the executor
   environment and the executor drain time. The public CLI source carries it.
   `packages/protocol/src/managed-task-runtime.ts` defines the managed Task's
-  Pod beside it: the egress proxy, the database proxy's port for each engine,
-  and executor-bootstrap's executor and tmp paths.
+  actor beside it: the egress proxy's uid and folders, the database proxy's
+  port for each engine, and where the API image's volume and its executor sit.
   `packages/protocol/src/runner-heartbeat.ts` defines the Runner heartbeat
   expiry that the API and the executor share.
 - `packages/protocol/src/task-environment.ts` defines the environment
@@ -131,39 +131,41 @@ boundaries, not compatibility guarantees for retired protocols.
   verifies Claude Code's npm tarball and the binary in it against the SHA-512
   values that `apps/firops-api/src/execution/claude-code-artifact.ts` pins. An
   executor download that receives no data for 30 seconds fails with Bun's
-  TimeoutError. Managed Tasks stage the compiled executor from the API image
-  instead of downloading it over HTTPS.
+  TimeoutError. A managed Task runs the compiled executor from the API image,
+  which its actor mounts as a volume, instead of downloading it over HTTPS.
 - `apps/elysia-opencode/src/executor/launcher.ts` owns the launchers that run
   the agent's processes and file operations, and a Claude subscription Run's
   Claude Code, each at its own uid, away from the executor's.
-- `apps/firops-api/src/execution/managed.ts` owns managed launch of the Task
-  Pod from the SandboxTemplate of the Task's machine size: `devboxes-task`,
-  `devboxes-task-large` or `devboxes-task-xl`. Before the Sandbox, it creates
-  the CiliumNetworkPolicy `task-egress-<task id>` that
-  `apps/firops-api/src/egress/policy.ts` builds, and it labels the
-  Sandbox and its Pod `devboxes.ai/task-id`. Firops' `managed-task-egress-floor`
-  selects Pods by that label, and its `devboxes-runners-task-egress` admission
-  policy admits exactly that name, that policy shape and the Task's Sandbox as
-  the policy's only owner. It gives every managed Task the `egress` native
-  sidecar. Firops' `devboxes-runners-sandbox-labels` binds the label to the
-  Sandbox's name. The API stores the Sandbox's uid from its create answer; a
-  Sandbox under the Task's name with another uid, a lost create answer
-  included, is deleted with its policy, and the Run retries with a new attempt
+- `apps/firops-api/src/execution/managed.ts` owns managed launch of each
+  attempt of the Task as an Agent Substrate actor
+  `task-<task id>-<first 8 hex of the attempt id>` in the atespace `devboxes`,
+  from an actor template of the same name. The claim that starts the attempt
+  stores that name on the Task. The template selects the attempt's own
+  WorkerPool by the label `devboxes.ai/actor`, which
+  `apps/firops-api/src/execution/managed-worker.ts` copies from the Task's size
+  template and places by region and architecture. Its executor runs as root
+  with group 1000 and its `egress` container as uid 1003, through the
+  `run_as_user` and `run_as_group` that Firops' carried Substrate patch adds.
+  Before every resume of the actor, it creates the actor's egress policy that
+  `apps/firops-api/src/egress/policy.ts` builds; an actor without one reaches
+  nothing. The API stores the actor's uid from its create answer; an actor
+  under the attempt's name with another uid, a lost create answer included, is
+  deleted with its template and pool, and the Run retries with a new attempt
   and an alert.
-- `packages/protocol/src/egress.ts` defines the egress sidecar's
+- `packages/protocol/src/egress.ts` defines the egress container's
   environment, the configuration that `apps/firops-api/src/execution/egress.ts`
-  answers at `/api/internal/execution/tasks/egress`, and the files the sidecar
-  writes to `/run/devboxes/egress` for the executor. Only the Task's
+  answers at `/api/internal/execution/tasks/egress`, and the files the egress
+  proxy writes to `/run/devboxes/egress` for the executor. Only the Task's
   `egress`-audience token authenticates there, at
   `/api/internal/execution/tasks/egress/model`, which answers the model
   credential's current value, never its Run token. A System Session's
-  sidecar, whose environment sets `DEVBOX_SYSTEM_MODEL`, reads the system
+  egress proxy, whose environment sets `DEVBOX_SYSTEM_MODEL`, reads the system
   model's credential only at
   `/api/internal/execution/tasks/egress/system-model`.
-  `apps/firops-api/src/execution/egress-proxy.ts` is the sidecar,
+  `apps/firops-api/src/execution/egress-proxy.ts` is the egress proxy,
   `apps/elysia-opencode/src/executor/executor-proxy.ts` routes the executor
   through it, and `apps/elysia-opencode/src/executor/execution.ts` reads its
-  files. `apps/firops-api/src/execution/task-api.ts` is the sidecar's client
+  files. `apps/firops-api/src/execution/task-api.ts` is the egress proxy's client
   of the API and its URL check.
 - The payload gives each of a Run's databases (PostgreSQL, ClickHouse, MySQL,
   MongoDB and Redis) a URL of the database proxy (`packages/database-proxy`) at
@@ -206,20 +208,22 @@ module, so the agent's processes, which its launcher runs at uid 1001, cannot
 read its environment, memory or file descriptors.
 
 Admission records a Run's secret bindings, each host-bound secret's key, hosts
-and `swapIn` without its value, in the Run's snapshot. The Pod, the payload and
+and `swapIn` without its value, in the Run's snapshot. The actor, the payload and
 the egress route read that record, and the payload and the egress route refuse
 the Task with `SECRET_BINDING_CHANGED` when the Project's live secrets no longer
 bind exactly what it records. Every managed Task runs agent-vault in its
-`egress` native sidecar, as uid 1003 without capabilities. The sidecar and
-agent-vault mark themselves non-dumpable before the executor starts, so no
-process of the Task container can read their memory, environment or root
-filesystem through the shared process namespace. Only the sidecar holds the
-egress token, the Run token and the values of host-bound secrets, and only it
-reads the Run's model credential. agent-vault serves its management API on a
-Unix socket in the sidecar's private `emptyDir`, and its proxy on the Pod's
-loopback. The sidecar writes the proxy's CA certificate, the executor's proxy
-URL and the agent's proxy URL, each with its own proxy session, into an
-`emptyDir` that the executor mounts read-only. The executor's URL is mode 0600
+actor's `egress` container, as uid 1003 without capabilities. The egress proxy
+and agent-vault mark themselves non-dumpable before the executor starts, so no
+process of the Task container can read their memory or environment. Only the
+egress container holds the egress token, the Run token and the values of
+host-bound secrets, and only it reads the Run's model credential. agent-vault
+serves its management API on a Unix socket in `/var/lib/devboxes-egress`, a
+32 MiB memory volume that only the egress container mounts, mode 0700 for uid
+1003, and its
+proxy on the actor's loopback. The egress proxy writes the proxy's CA
+certificate, the executor's proxy URL and the agent's proxy URL, each with its
+own proxy session, into the actor's directory `/run/devboxes/egress`, which
+the executor mounts. The executor's URL is mode 0600
 for uid 1003, so bootstrap reads it as root before the privilege drop and keeps
 it only in memory. The executor sends through it only its model requests and its
 requests to the devboxes API, which carry a header whose value only the
@@ -257,17 +261,17 @@ executor's proxy session sets the Run token as the Authorization header of
 requests to the devboxes API, in place of the executor's own, and leaves every
 other header as sent. It swaps the access token or key in headers of requests to
 the model's hosts. agent-vault doesn't store the model credential: it resolves
-it at each request from the sidecar's hook, a Unix socket only uid 1003 may
+it at each request from the egress proxy's hook, a Unix socket only uid 1003 may
 connect to, and the hook reads the model account's current credential from
 `egress/model`, so the API's refresh of the account applies to the next request
-and a restarted sidecar keeps nothing stale. agent-vault logs a JSON `egress`
-line with the target and outcome of each CONNECT it tunnels, and the sidecar
-reports each distinct target and outcome once to `egress/hosts`, which records
-the host for the Run's Project. When the API refuses the `egress`
-sidecar's configuration for the rest of the Task, or the devboxes API URL isn't
-HTTPS on port 443, the sidecar exits with code 78 and the reason as its
-termination message, and the Task ends with that reason before it starts,
-without a retry.
+and a restarted egress proxy keeps nothing stale. agent-vault logs a JSON
+`egress` line with the target and outcome of each CONNECT it tunnels, and the
+egress proxy reports each distinct target and outcome once to `egress/hosts`, which records
+the host for the Run's Project. When the API refuses the egress proxy's
+configuration for the rest of the Task, it stores the reason on the Task, and
+the Task ends with that reason before it starts, without a retry. When the
+devboxes API URL isn't HTTPS on port 443, the egress proxy exits, and the Task
+ends as a failure on devboxes' side.
 
 A host-bound secret's variable holds the stand-in `__devboxes_<KEY>__`. In an
 HTTPS request to one of the secret's hosts, on 443 or on the port the host
@@ -276,7 +280,7 @@ the secret names, and swaps the value back in the response. The header of
 `deploy/images/agent-vault.patch` states what the swap and the swap-back cover.
 The proxy splices every other HTTPS connection to port 443 or 80 through
 without decrypting it. Beyond those two ports it reaches only the `host:port`
-pairs in the sidecar's `DEVBOX_SECRET_TARGETS`, and it refuses private upstream
+pairs in the egress proxy's `DEVBOX_SECRET_TARGETS`, and it refuses private upstream
 addresses, so the agent reaches only public addresses on ports 443 and 80, and
 a secret's host on its own port, through it. An
 unprotected secret reaches the Task as its value. On a self-hosted Runner, a
@@ -292,12 +296,13 @@ read, signal or trace:
   `devboxes-claude-code-<binary digest>`. On every Claude subscription Task it
   hashes the volume's binary against the pin and fills the volume again from
   the verified npm tarball when they differ, without the Task image's content
-  at the mount point. A managed Pod mounts an `emptyDir` that its `claude-code`
-  init container fills with `install` from the API image, as root with only
-  `CHOWN`, because only root, the owner of the API image's Claude Code, can
-  read it.
+  at the mount point. A managed Task's executor, as root before the
+  privilege drop, copies the binary from the API image its actor mounts, the
+  only source it reads, over anything at that path, and gives it to 1002:1002
+  with mode 0500.
 - Before the privilege drop, and only when `/run/devboxes/claude-code` is a
-  read-only mount, which a Task image can't add, bootstrap opens the binary and
+  read-only mount, which a Task image can't add, or a managed Task's executor
+  has just copied the binary there itself, bootstrap opens the binary and
   starts the executor again as the launcher with that file descriptor. The
   launcher drops itself to uid 1002 and runs Claude Code through the
   descriptor, so a later change at the binary's path changes nothing. The
