@@ -371,9 +371,9 @@ A Run of a taskbox Project has no repository. Its payload's `taskbox` names the
 workspace archive that the Session's checkpoint saved, or null for none, and is
 null in every other Run. The executor of a taskbox Run uses no Git: it unpacks
 that gzip tar into a plain workspace directory, saves the directory the same way
-for its checkpoint, through the tool cache's safe pack and unpack, and sends a
-null `repositoryStartSha` in `/started`, which the API accepts only from a Run
-without a repository. An executor that asks `/repository` for a taskbox Run
+for its checkpoint, through the tool cache's safe pack and unpack. `/started`
+takes no repository commit: the API refuses it for a Run with a repository whose
+`/repository` was never prepared. An executor that asks `/repository` for a taskbox Run
 runs another release than the API, so it gets `EXECUTOR_RELEASE_MISMATCH`, which
 alerts the devboxes team and fails the Run on devboxes' side. The Git transport
 refuses a taskbox Run with `REPOSITORY_UNAVAILABLE`. Admission refuses such a
