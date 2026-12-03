@@ -11,6 +11,8 @@ import Value from "typebox/value";
 
 import { apiOrigin } from "./commands";
 
+const cliEntrypoint = join(import.meta.dir, "cli.ts");
+
 const runCli = async (
   args: string[],
   env: Record<string, string | undefined> = {},
@@ -21,7 +23,7 @@ const runCli = async (
     embeddedApiOrigin === undefined
       ? []
       : ["--define", `globalThis.DEVBOXES_DEFAULT_API_ORIGIN=${JSON.stringify(embeddedApiOrigin)}`];
-  const child = Bun.spawn([process.execPath, ...define, "src/cli.ts", ...args], {
+  const child = Bun.spawn([process.execPath, ...define, cliEntrypoint, ...args], {
     cwd: join(import.meta.dir, ".."),
     env: { ...process.env, ...env },
     stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
@@ -103,7 +105,7 @@ const mcpClient = async (env: Record<string, string>, args: string[] = []) => {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: ["src/cli.ts", ...args, "mcp"],
+      args: [cliEntrypoint, ...args, "mcp"],
       cwd: join(import.meta.dir, ".."),
       env: { PATH: process.env.PATH ?? "", ...env },
     }),
@@ -120,7 +122,7 @@ const inTerminal = async (args: string[], env: Record<string, string>) => {
   }
   let screen = "";
   let answered: number | null = null;
-  const child = Bun.spawn([process.execPath, "src/cli.ts", ...args], {
+  const child = Bun.spawn([process.execPath, cliEntrypoint, ...args], {
     cwd: join(import.meta.dir, ".."),
     env: { ...process.env, ...env, PATH: `${bin}:${process.env.PATH}`, TERM: "xterm-256color" },
     terminal: {
@@ -505,7 +507,7 @@ describe("devboxes invoke", () => {
     const statusFile = join(fixtureDirectory, "events.status");
     const command = [
       process.execPath,
-      "src/cli.ts",
+      cliEntrypoint,
       "invoke",
       "sessions.events",
       "--input",
@@ -1745,7 +1747,7 @@ describe("devboxes runner listen", () => {
       },
     });
     const listener = Bun.spawn(
-      [process.execPath, "src/cli.ts", ...(await listenTo(front.url.origin)), ...flags],
+      [process.execPath, cliEntrypoint, ...(await listenTo(front.url.origin)), ...flags],
       {
         cwd: join(import.meta.dir, ".."),
         env: { ...process.env, ...fixtureDocker, ...env },
@@ -3087,7 +3089,7 @@ describe("devboxes signup and login", () => {
     const login = Bun.spawn(
       [
         process.execPath,
-        "src/cli.ts",
+        cliEntrypoint,
         "--config",
         join(fixtureDirectory, "opener.json"),
         "--api",
