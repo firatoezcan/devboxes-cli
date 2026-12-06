@@ -846,7 +846,7 @@ describe("devboxes invoke in a terminal", () => {
             error: {
               code: "BLUEPRINT_INPUT_MISSING",
               message:
-                "Inputs without a usable value: issue (issue, missing), dryRun (dispatch, missing).",
+                "Inputs without a usable value: issue (missing; pass it as `issue`), dryRun (missing; pass it in `inputs`).",
               details: {
                 inputs: [
                   {
