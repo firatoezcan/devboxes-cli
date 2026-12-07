@@ -332,8 +332,13 @@ forward (DEC-teammate-branch-moves-forward): the API first sends the commit to
 the push ref on GitHub, compares it with the branch head, refuses any other
 update with `PUBLICATION_NOT_FAST_FORWARD`, and deletes that ref again. The
 repository answer's `base` names the branch the Session's pull request merges
-into, at its head when the Run started, and the executor writes it as
-`refs/remotes/origin/<base>`. The publish node succeeds only when the status report
+into. The executor fetches it by name through the Task transport when it sets
+up the checkout and again before each step, as `refs/remotes/origin/<base>`,
+and drops that ref once the branch no longer exists. The agent is told of the
+base only while that ref exists. A refresh retries a refusal or a broken
+connection that time can cure, as the executor's callbacks do, for up to the
+Runner heartbeat expiry; a refresh that still fails fails the Run with Git's
+message. The publish node succeeds only when the status report
 that the listener received from the API accepts that ref. A push that the
 workspace's Git configuration sends elsewhere fails the node, although Git
 reports success. The report does not identify the commit the API recorded. The
