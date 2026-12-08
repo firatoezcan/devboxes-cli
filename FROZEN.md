@@ -81,9 +81,9 @@ boundaries, not compatibility guarantees for retired protocols.
   Task from `/claim` for 1, 4 and then 15 minutes, as `recordRetry` records a
   managed retry, and hands out other Tasks that fit meanwhile. After the third
   retry it ends the Run with that reason. An executor it finds exited with a nonzero code, the
-  Runner reports as `stopped` with the last line the executor wrote to its
+  Runner reports as `stopped` with everything the executor wrote to its
   standard error, and a Run that hadn't acknowledged its end fails with that
-  line (DEC-executor-stop-gives-its-reason). An executor that ended its attempt
+  output (DEC-executor-stop-gives-its-reason). An executor that ended its attempt
   as devboxes' failure (`endCause` on `/finish`) stays stopped while its retry
   waits, and the API answers its `stopped` report with a restart once the wait
   has passed.

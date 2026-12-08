@@ -175,13 +175,13 @@ export const listen = async (options: {
         request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "",
         relayKey,
         { algorithms: ["HS256"] },
-      ).catch(() => null);
-      if (!verified?.payload.sub)
+      ).catch((error: Error) => error);
+      if (verified instanceof Error || !verified.payload.sub)
         return Response.json(
           {
             error: {
               code: "RUN_TOKEN_INVALID",
-              message: "The Run credential does not belong to this Runner.",
+              message: `The Run credential does not belong to this Runner.${verified instanceof Error ? ` ${verified.message}` : ""}`,
             },
           },
           { status: 401 },
@@ -364,7 +364,12 @@ export const listen = async (options: {
         }
         const reason =
           !executor.State.Running && executor.State.ExitCode !== 0
-            ? await runtime.lastErrorLine(executor.Id)
+            ? await runtime.standardError(executor.Id).catch((error: Error) => {
+                console.error(
+                  `Docker did not give Task ${task.id}'s executor output: ${error.message}`,
+                );
+                return null;
+              })
             : null;
         const result = await api("reconcile", {
           taskId: task.id,

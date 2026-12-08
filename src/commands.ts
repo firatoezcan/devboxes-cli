@@ -372,8 +372,10 @@ export const openInBrowser = (url: URL) => {
           : ["xdg-open", url.href],
       { stdio: ["ignore", "ignore", "ignore"] },
     ).unref();
-  } catch {
-    process.stderr.write("Open the URL above in a browser.\n");
+  } catch (error) {
+    process.stderr.write(
+      `devboxes could not open a browser: ${String(error)}\nOpen the URL above in a browser.\n`,
+    );
   }
 };
 
@@ -399,15 +401,13 @@ export const readCommandInput = async (source: string): Promise<JsonValue> => {
       "Use --input @file or --input -. Keep credentials out of command arguments.",
     );
   }
-  let input: JsonValue | undefined;
+  let unparsed = "";
   try {
-    input = JSON.parse(text);
-  } catch {
-    input = undefined;
+    return JSON.parse(text);
+  } catch (error) {
+    unparsed = String(error);
   }
-  if (input === undefined)
-    throw new CommandError("INVALID_INPUT_JSON", "The command input is not valid JSON.");
-  return input;
+  throw new CommandError("INVALID_INPUT_JSON", `The command input is not valid JSON. ${unparsed}`);
 };
 
 export const describeCommands = async (
