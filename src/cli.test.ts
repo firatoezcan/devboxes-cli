@@ -1711,6 +1711,7 @@ describe("devboxes runner listen", () => {
     origin: string,
     env: Record<string, string | undefined> = {},
     flags: string[] = [],
+    refuseEvents?: () => Response,
   ) => {
     await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -1723,6 +1724,7 @@ describe("devboxes runner listen", () => {
         if (url.pathname === "/api/internal/execution/runners/identify")
           return Response.json({ id: fixtureRunnerId });
         if (url.pathname === "/api/internal/execution/runners/events") {
+          if (refuseEvents) return refuseEvents();
           let opened: ReadableStreamDefaultController<Uint8Array> | undefined;
           return new Response(
             new ReadableStream<Uint8Array>({
@@ -1845,6 +1847,36 @@ describe("devboxes runner listen", () => {
       await Promise.all([serverErrorApi.server.stop(true), lateNotFoundApi.server.stop(true)]);
     }
   }, 30_000);
+
+  it("says why it lost the API's wake stream, once, and keeps asking for work", async () => {
+    let claims = 0;
+    let streamRefusals = 0;
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        if (new URL(request.url).pathname.endsWith("/assignments"))
+          return Response.json({ tasks: [] });
+        claims += 1;
+        return Response.json({ task: null, executor: null, wakeAt: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin, {}, [], () => {
+      streamRefusals += 1;
+      return Response.json(
+        { error: { code: "SERVICE_UNAVAILABLE", message: "The wake stream is restarting." } },
+        { status: 503 },
+      );
+    });
+    await until(() => streamRefusals >= 2 || runner.listener.exitCode !== null);
+
+    expect({
+      exitCode: runner.listener.exitCode,
+      said: runner.output.stderr.match(
+        /devboxes lost the API's wake stream, and reads it again: .*The wake stream is restarting\./g,
+      )?.length,
+    }).toEqual({ exitCode: null, said: 1 });
+  }, 60_000);
 
   it("asks again with backoff at an answer it can't read, says so once with the install link, and recovers once the answer reads", async () => {
     let claims = 0;

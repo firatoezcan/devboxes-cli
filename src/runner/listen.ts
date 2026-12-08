@@ -514,24 +514,32 @@ export const listen = async (options: {
       },
     });
     if (dockerConnections++ > 0) wake();
-    await new Promise((ended) => {
+    await new Promise((ended, failed) => {
       events.on("data", wake);
       events.once("end", ended);
-      events.once("error", ended);
+      events.once("error", failed);
     });
     return true;
   };
-  const follow = async (read: () => Promise<boolean>) => {
+  const follow = async (stream: string, read: () => Promise<boolean>) => {
+    let reported = false;
     for (let failed = 1; !stopping;) {
-      failed = (await read().catch(() => false)) ? 1 : failed + 1;
+      const opened = await read().catch((error: Error) => {
+        if (!reported && !stopping && !(error instanceof CommandError && endsListener(error)))
+          console.error(`devboxes lost ${stream}, and reads it again: ${error.message}`);
+        reported = true;
+        return false;
+      });
+      if (opened) reported = false;
+      failed = opened ? 1 : failed + 1;
       if (stopping) return;
       wake();
       await Bun.sleep(backoff(failed));
     }
   };
   let unreadable: string | null = null;
-  void follow(readEvents);
-  void follow(readDockerEvents);
+  void follow("the API's wake stream", readEvents);
+  void follow("Docker's container events", readDockerEvents);
   try {
     while (!stopping) {
       if (!asked)
