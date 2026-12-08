@@ -410,6 +410,8 @@ provider package or send the provider credential to another endpoint. The
 payload's model catalog defines the provider. A dependency patch removes
 OpenCode's `{file:...}` expansion, so a configuration cannot copy a file's
 contents into a value. `{env:...}` reads the executor's sanitized environment.
+At the start of a Run, the executor names in the Session each configured
+plugin it didn't load and each provider whose settings it ignored.
 
 Configured local MCP servers and formatters run as separate uid 1001 processes.
 The executor itself connects to configured remote MCP servers and downloads
