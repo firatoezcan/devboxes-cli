@@ -160,6 +160,7 @@ export const listen = async (options: {
     hostname,
     port: relayState?.port ?? 0,
     idleTimeout: 0,
+    maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     development: false,
     async fetch(request) {
       const { pathname, search } = new URL(request.url);
