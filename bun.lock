@@ -27,16 +27,16 @@
         "@types/dockerode": "^4.0.1",
         "@types/node": "^26.6.5",
         "@types/tar-stream": "3.1.5",
-        "bun-types": "1.4.4",
+        "bun-types": "1.4.5",
         "drizzle-orm": "1.0.0-rc.5",
         "tsrs": "7.1.0-beta.tsrs2",
       },
     },
   },
   "patchedDependencies": {
-    "@voidzero-dev/vite-plus-core@8.3.8000": "patches/@voidzero-dev__vite-plus-core@8.3.8000.patch",
     "better-auth@1.7.13": "patches/better-auth.patch",
     "drizzle-kit@1.0.0-rc.5": "patches/drizzle-kit@1.0.0-rc.5.patch",
+    "@tanstack/react-router@1.170.46": "patches/@tanstack__react-router@1.170.46.patch",
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "7.29.7", "js-tokens": "4.0.0", "picocolors": "1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
@@ -587,7 +587,7 @@
 
     "buildcheck": ["buildcheck@0.0.7", "", {}, "sha512-lHblz4ahamxpTmnsk+MNTRWsjYKv965MwOrSJyeD588rR3Jcu7swE+0wN5F+PbL5cjgu/9ObkhfzEPuofEMwLA=="],
 
-    "bun-types": ["bun-types@1.4.4", "", { "dependencies": { "@types/node": "26.6.5", "undici-types": "8.9.0" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
+    "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "26.6.5", "undici-types": "8.9.0" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
     "bytes": ["bytes@3.1.2", "", {}, "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg=="],
 

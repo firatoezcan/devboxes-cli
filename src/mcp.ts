@@ -23,10 +23,6 @@ const mcpResult = ({
   structuredContent: result,
 });
 
-/**
- * Serves the devboxes command tools over stdio. Each request loads its connection with `connect`, so
- * a `devboxes login` in another terminal reaches the next call.
- */
 export const runDevboxesMcpServer = async (connect: () => Promise<CommandConnection>) => {
   const { describe, invoke } = devboxesCommandTools(await connect());
   const server = new Server(

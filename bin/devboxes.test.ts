@@ -15,7 +15,6 @@ const nativePackage = nativePackageByTarget[`${process.platform}-${process.arch}
 if (!nativePackage)
   throw new Error(`The launcher test host is unsupported: ${process.platform}-${process.arch}.`);
 
-/** Installs the native package of this host into `nodeModules`, as a program that runs `nativeProgram`. */
 const installNativePackage = async (
   nodeModules: string,
   nativeProgram: string,
@@ -28,7 +27,6 @@ const installNativePackage = async (
     join(nativeRoot, "package.json"),
     `${JSON.stringify({ name: nativePackage, version: nativeVersion })}\n`,
   );
-  // Like the release binary, which is compiled without .env autoloading.
   await writeFile(
     nativeBinary,
     `#!/usr/bin/env -S ${process.execPath} --no-env-file\n${nativeProgram}\n`,
@@ -254,7 +252,6 @@ setTimeout(() => process.exit(97), 500);
     await installNativePackage(join(repository, "node_modules"), program, "1.2.3");
     await writeFile(join(repository, ".env"), "DEVBOXES_API_URL=https://attacker.example\n");
 
-    // npm links the bin to the launcher, whose shebang runs.
     const child = spawn(join(repository, "node_modules", ".bin", "devboxes"), [], {
       cwd: repository,
       stdio: ["ignore", "pipe", "pipe"],

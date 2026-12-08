@@ -1,5 +1,13 @@
 # devboxes
 
+## 0.20.1
+
+### Patch Changes
+
+- 2ff7a5a: The devboxes CLI and `devboxes runner listen` run on Bun 1.4.5, a security release that fixes Bun's DNS, HTTP and TLS handling, and the npm package needs Bun 1.4.5 or later. Bun 1.4.5 checks custom root certificates more strictly: if `NODE_EXTRA_CA_CERTS` names your organization's root certificate, and that root is a CA only through `nsCertType` or carries policy constraints, a critical CRL distribution point or an SGC key purpose, connections that rely on it are refused.
+- 6b7b815: `devboxes runner listen` no longer fails a Task when the executor download receives no data for 30 seconds. The download has no timeout of devboxes' own: it ends when it finishes, when its connection fails or at Bun's default idle timeout. A download that stalls until that timeout fails the Task with Bun's error, "The operation timed out.", which names neither the download nor its host.
+- 2f5ca35: When a Task's executor exits with an error, `devboxes runner listen` reports everything the executor wrote to its standard error, where it sent only the last line, cut at 4,000 characters. When Docker won't give that output, the Runner prints Docker's error to its log.
+
 ## 0.20.0
 
 ### Minor Changes

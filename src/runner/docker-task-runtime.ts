@@ -15,7 +15,6 @@ import {
   containerHome,
   containerSharedGid,
   containerWorkspace,
-  executorDrainSeconds,
   executorEnvironment,
 } from "../protocol/task-runtime";
 import Docker from "dockerode";
@@ -25,32 +24,22 @@ import { claudeCodeArchive, stageExecutorArtifact } from "./executor-artifact";
 
 type NativeTaskLaunch = {
   id: string;
-  /** The executor's API: the Runner's relay. */
   apiBaseUrl: string;
   image: string;
   platform: "linux/amd64" | "linux/arm64";
-  /** The CPUs and memory the Task's container may use. */
   resources: { cpus: number; memoryBytes: number };
   daemon: { sha256: string; version: string; url: string };
-  /** The Claude Code tarball a Claude subscription Run needs, or none. */
   claudeCode: ClaudeCodeArtifact | null;
-  /** The home paths kept in this machine's volumes for the Organization's Tasks. */
   toolCache: { organizationId: string; paths: string[] };
   traceparent: string;
 };
 
-/** A volume mount's options that keep Docker from copying the image's content into the volume. */
 const withoutImageContent = {
   NoCopy: true,
   Labels: {},
   DriverConfig: { Name: "local", Options: {} },
 };
 
-/**
- * Waits for the build, pull or push `stream` of `operation` to end, and rejects with
- * `<operation> failed: <error>` when it reports an error. Docker reports a failed step or pull
- * inside the stream's output, not as a stream error, in words that differ between its engines.
- */
 export const followDockerProgress = (
   docker: Docker,
   stream: NodeJS.ReadableStream,
@@ -65,28 +54,20 @@ export const followDockerProgress = (
     }),
   );
 
-/** The labels of the containers that Runner `runnerId` creates for Task `taskId`. */
 const taskLabels = (taskId: string, runnerId: string) => ({
   "devboxes.task": taskId,
   "devboxes.runner": runnerId,
 });
 
-/** Docker's label filter for every container whose labels hold all of `labels`. */
 const labelFilter = (labels: Record<string, string>) =>
   Object.entries(labels).map(([name, value]) => `${name}=${value}`);
 
-/**
- * The executor ID of `container`, which its `DEVBOX_EXECUTOR_ID` holds: each container of a Task
- * has its own, so a new container restores the Task's checkpoint
- * (DEC-executor-restores-from-checkpoint).
- */
 export const containerExecutorId = (container: Docker.ContainerInspectInfo) => {
   const variable = container.Config.Env.find((entry) => entry.startsWith("DEVBOX_EXECUTOR_ID="));
   if (!variable) throw new Error(`Container ${container.Name} has no executor ID.`);
   return variable.slice("DEVBOX_EXECUTOR_ID=".length);
 };
 
-/** The standard output and error of Docker's multiplexed `stream`, once it ends. */
 export const demuxedText = async (docker: Docker, stream: NodeJS.ReadableStream) => {
   const chunks: Buffer[] = [];
   const output = new Writable({
@@ -102,37 +83,18 @@ export const demuxedText = async (docker: Docker, stream: NodeJS.ReadableStream)
 
 export class DockerOpencodeTaskRuntime {
   readonly docker: Docker;
-  /** The Claude Code volumes this Runner is checking or filling, by name. */
   readonly #claudeCodeFills = new Map<string, Promise<string>>();
-  /**
-   * The executor cache's last step: each `stageExecutor` runs after the one before it, so an
-   * eviction never removes a file that another step still links.
-   */
   #executorStaging: Promise<unknown> = Promise.resolve();
 
   constructor(readonly options: { socketPath: string; stateDirectory: string }) {
     this.docker = new Docker({ socketPath: options.socketPath });
   }
 
-  /**
-   * The last line that exited executor `containerId` wrote to its standard error, at most 4,000
-   * characters of it, or null when it wrote none or Docker gives none, as with the `none` log driver
-   * or a container removed meanwhile. Docker keeps an exited container's output until it is
-   * removed. It reads Docker's last 20 entries, which Docker splits at 16 KiB, so at most 320 KiB.
-   */
-  async lastErrorLine(containerId: string) {
-    try {
-      const output = await this.docker
-        .getContainer(containerId)
-        .logs({ follow: true, stdout: false, stderr: true, tail: 20 });
-      const lines = (await demuxedText(this.docker, output))
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
-      return lines.at(-1)?.slice(0, 4000) ?? null;
-    } catch {
-      return null;
-    }
+  async standardError(containerId: string) {
+    const output = await this.docker
+      .getContainer(containerId)
+      .logs({ follow: true, stdout: false, stderr: true });
+    return (await demuxedText(this.docker, output)).trim();
   }
 
   async inspect(executorId: string) {
@@ -150,10 +112,6 @@ export class DockerOpencodeTaskRuntime {
     });
   }
 
-  /**
-   * Runs `use` with a container from `image` that never starts and mounts the Claude Code volume
-   * `name` at `/claude-code`, without the image's own content there.
-   */
   async #withClaudeCodeFiller<Result>(
     name: string,
     image: string,
@@ -183,7 +141,6 @@ export class DockerOpencodeTaskRuntime {
     }
   }
 
-  /** Whether the Claude Code volume `name` holds the pinned binary, as the Claude Code uid's with mode 0500. */
   async #holdsClaudeCode(
     name: string,
     artifact: ClaudeCodeArtifact,
@@ -228,12 +185,6 @@ export class DockerOpencodeTaskRuntime {
     });
   }
 
-  /**
-   * The Docker volume that holds `artifact`'s Claude Code binary for Tasks on this host. Each call
-   * hashes the volume's binary against the pin, and verifies the tarball and fills the volume again
-   * when it doesn't match. The binary lives in Docker, not in a host file, because Docker Desktop and
-   * OrbStack run a shared host file only when its owner can read it.
-   */
   claudeCodeVolume(
     artifact: ClaudeCodeArtifact,
     image: string,
@@ -255,16 +206,6 @@ export class DockerOpencodeTaskRuntime {
     return filled;
   }
 
-  /**
-   * Makes `daemon`'s executor the one in this Runner's cache, `<state directory>/executors/<sha256>`,
-   * and hard-links it at `destination` when one is given. It hashes the cached file against the
-   * digest and downloads it again when it doesn't match. A cached file that matches gets mode 0555
-   * again, which an earlier Runner's umask could have narrowed so that no Task could run it. Then
-   * it deletes everything else in the cache that it can: older digests, and the temporary folders
-   * of downloads that a stopped Runner left. An entry it can't delete yet, such as a file a container holds open on Windows, stays for
-   * a later call and never fails this one. A Task's own hard link keeps an evicted executor until the
-   * Task's directory goes.
-   */
   stageExecutor(daemon: { sha256: string; url: string }, destination?: string) {
     const staged = this.#executorStaging.then(async () => {
       const cache = resolve(this.options.stateDirectory, "executors");
@@ -280,7 +221,9 @@ export class DockerOpencodeTaskRuntime {
       }
       for (const entry of await readdir(cache))
         if (entry !== daemon.sha256)
-          await rm(join(cache, entry), { recursive: true, force: true }).catch(() => undefined);
+          await rm(join(cache, entry), { recursive: true, force: true }).catch((error: Error) =>
+            console.error(`Removing the old executor ${join(cache, entry)} failed`, error),
+          );
       if (destination) {
         await rm(destination, { force: true });
         await link(path, destination);
@@ -290,11 +233,6 @@ export class DockerOpencodeTaskRuntime {
     return staged;
   }
 
-  /**
-   * Whether a container of `image`, the image of the Task `taskId`, reaches `url` at
-   * `host.docker.internal`. It runs the executor that `create` staged as plain Bun, the one HTTP
-   * client that every Workspace Image runs.
-   */
   async reaches(taskId: string, image: string, url: string) {
     const probe = await this.docker.createContainer({
       Image: image,
@@ -328,15 +266,6 @@ export class DockerOpencodeTaskRuntime {
     }
   }
 
-  /**
-   * Starts the executor of a Task that `create` set up, and writes `token`, the Run token that the
-   * Runner's relay accepts, to its stdin, then closes it. The token so never enters an environment
-   * block, an argument list or a file of the container.
-   *
-   * The attach request has an empty body: Docker hands what reaches the connection after it took
-   * it over to the container's stdin, so a body that a socket proxy such as OrbStack's delivers
-   * late, like the JSON options of dockerode's `attach`, would come before the token.
-   */
   async start(container: Docker.Container, token: string) {
     const stdin = await new Promise<Duplex>((attached, refused) =>
       this.docker.modem.dial(
@@ -363,10 +292,6 @@ export class DockerOpencodeTaskRuntime {
     });
   }
 
-  /**
-   * The container that Runner `runnerId` created for Task `taskId` on this engine, or null. Another
-   * Runner on the same engine creates its own container for the Task, under its own labels.
-   */
   async taskContainer(taskId: string, runnerId: string) {
     const [found] = await this.docker.listContainers({
       all: true,
@@ -375,7 +300,6 @@ export class DockerOpencodeTaskRuntime {
     return found ? this.inspect(found.Id) : null;
   }
 
-  /** The containers that Runner `runnerId` created on this engine, each with its Task's id. */
   async runnerContainers(runnerId: string) {
     return (
       await this.docker.listContainers({
@@ -388,11 +312,6 @@ export class DockerOpencodeTaskRuntime {
     });
   }
 
-  /**
-   * Creates the container of Task `task` for Runner `runnerId`, or answers the one it already
-   * created. Each container's name is its executor id, which no other container shares, so two
-   * Runners on one engine never name the same container.
-   */
   async create(task: NativeTaskLaunch, runnerId: string): Promise<Docker.Container> {
     const existing = await this.taskContainer(task.id, runnerId);
     if (existing) return this.docker.getContainer(existing.Id);
@@ -428,21 +347,16 @@ export class DockerOpencodeTaskRuntime {
       WorkingDir: containerWorkspace,
       Entrypoint: ["/usr/local/bin/devboxes-executor"],
       Cmd: [],
-      // The executor reads its Run token from stdin, which closes once `start` wrote it.
       OpenStdin: true,
       StdinOnce: true,
       AttachStdin: true,
       Env: Object.entries(environment).map(([key, value]) => `${key}=${value}`),
       Labels: taskLabels(task.id, runnerId),
-      StopTimeout: executorDrainSeconds,
+      StopTimeout: -1,
       HostConfig: {
         AutoRemove: false,
-        // Docker's init becomes PID 1 and reaps the processes the agent's tools and Git orphan,
-        // which the executor never waits for.
         Init: true,
         CapDrop: ["ALL"],
-        // KILL lets Docker's init, which stays root, forward a stop's SIGTERM to the executor after
-        // the executor dropped to its own uid and with it every capability.
         CapAdd: ["DAC_OVERRIDE", "KILL", "SETGID", "SETUID"],
         SecurityOpt: ["no-new-privileges"],
         NanoCpus: Math.round(task.resources.cpus * 1e9),
@@ -481,9 +395,6 @@ export class DockerOpencodeTaskRuntime {
       },
     });
     if (toolCache.length > 0) {
-      // Docker creates each volume, and any missing folder above its mount, owned by root. A
-      // directory entry for each, extracted before the start, gives them all to the agent,
-      // including each volume's own root folder.
       const owned = pack();
       const folders = new Set(
         toolCache.flatMap(({ path }) =>

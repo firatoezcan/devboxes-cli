@@ -2,7 +2,17 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import Type from "typebox";
+import Value from "typebox/value";
+
 const staleTmpMs = 60 * 60 * 1000;
+
+const missingFile = Type.Object({ code: Type.Literal("ENOENT") });
+
+const removeLeftover = (path: string) =>
+  rm(path, { force: true }).catch((error: Error) =>
+    console.error(`Removing the leftover secret file ${path} failed`, error),
+  );
 
 export const writeSecretFile = async (input: {
   path: string;
@@ -14,10 +24,11 @@ export const writeSecretFile = async (input: {
   for (const entry of await readdir(dir)) {
     if (!entry.startsWith(input.tmpPrefix) || !entry.endsWith(".tmp")) continue;
     const leftoverPath = join(dir, entry);
-    const leftover = await stat(leftoverPath).catch(() => null);
-    if (leftover && Date.now() - leftover.mtimeMs > staleTmpMs) {
-      await rm(leftoverPath, { force: true }).catch(() => {});
-    }
+    const leftover = await stat(leftoverPath).catch((error: Error) => {
+      if (Value.Check(missingFile, error)) return null;
+      throw error;
+    });
+    if (leftover && Date.now() - leftover.mtimeMs > staleTmpMs) await removeLeftover(leftoverPath);
   }
   const tmpPath = join(dir, `${input.tmpPrefix}${process.pid}.${randomUUID()}.tmp`);
   try {
@@ -31,6 +42,6 @@ export const writeSecretFile = async (input: {
     await rename(tmpPath, input.path);
     await chmod(input.path, 0o600);
   } finally {
-    await rm(tmpPath, { force: true }).catch(() => {});
+    await removeLeftover(tmpPath);
   }
 };

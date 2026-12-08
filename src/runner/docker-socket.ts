@@ -1,9 +1,3 @@
-/**
- * The local socket of the Docker engine that the `docker` command on this machine talks to. The
- * Docker CLI answers, so DOCKER_HOST, DOCKER_CONTEXT, the current context of the Docker
- * configuration and the platform default apply exactly as they do for `docker`. A remote engine is
- * refused, because the Runner must share a machine with the daemon it drives.
- */
 export const dockerSocketPath = () => {
   if (!Bun.which("docker"))
     throw new Error(

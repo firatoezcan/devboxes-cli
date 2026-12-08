@@ -7,8 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { type ClaudeCodeArtifact, containerClaudeCodeUid } from "../protocol/task-runtime";
 import { pack } from "tar-stream";
 
-/** An artifact's URL: HTTPS, or loopback HTTP outside production, without embedded credentials. */
-const artifactUrl = (location: string) => {
+export const artifactUrl = (location: string) => {
   const url = new URL(location);
   if (
     (url.protocol !== "https:" &&
@@ -26,42 +25,43 @@ const artifactUrl = (location: string) => {
   return url;
 };
 
-/** How long the executor download may receive no data before Bun fails it with a TimeoutError. */
-const executorStallSeconds = 30;
+export class ExecutorArtifactHttpError extends Error {
+  readonly status: number;
 
-/**
- * The cause of a stalled executor download from `url`, for the Run's error: its host and the bound,
- * then `message`, the TimeoutError's own text.
- */
-export const stalledExecutorDownload = (url: string, message: string) =>
-  `The devboxes executor download from ${new URL(url).host} received no data for ${executorStallSeconds} seconds: ${message}`;
+  constructor(status: number) {
+    super(`The private executor artifact answered ${status}.`);
+    this.status = status;
+  }
+}
 
-/**
- * Downloads the executor `artifact` to `destination` once its digest matches, with mode 0555 that
- * no umask narrows, so a Task's container runs it as its own uid and nobody writes it.
- */
 export const stageExecutorArtifact = async (
-  artifact: { url: string; sha256: string },
+  artifact: { url: string; sha256: string; size?: number },
   destination: string,
 ): Promise<void> => {
   const url = artifactUrl(artifact.url);
   const directory = await mkdtemp(join(dirname(destination), ".executor-"));
   try {
     const staged = join(directory, "executor");
-    const response = await fetch(url, { redirect: "error", timeout: executorStallSeconds * 1000 });
+    const response = await fetch(url, { redirect: "error" });
     const body = response.body;
-    if (!response.ok || !body)
-      throw new Error(`The private executor artifact answered ${response.status}.`);
+    if (!response.ok) throw new ExecutorArtifactHttpError(response.status);
+    if (!body) throw new Error("The private executor artifact returned no body.");
     const hash = createHash("sha256");
+    let byteLength = 0;
     await pipeline(
       async function* () {
         for await (const chunk of body) {
           hash.update(chunk);
+          byteLength += chunk.byteLength;
           yield chunk;
         }
       },
       createWriteStream(staged, { flags: "wx", mode: 0o555 }),
     );
+    if (artifact.size !== undefined && byteLength !== artifact.size)
+      throw new Error(
+        `The private executor artifact has ${byteLength} bytes, expected ${artifact.size}.`,
+      );
     if (hash.digest("hex") !== artifact.sha256)
       throw new Error("The private executor artifact does not match its immutable digest.");
     await chmod(staged, 0o555);
@@ -71,10 +71,6 @@ export const stageExecutorArtifact = async (
   }
 };
 
-/**
- * A tar archive that holds the Claude Code binary from `artifact`'s npm tarball as `claude`, owned
- * by the Claude Code uid with mode 0500, after both match their pins.
- */
 export const claudeCodeArchive = async (artifact: ClaudeCodeArtifact) => {
   const response = await fetch(artifactUrl(artifact.url), { redirect: "error" });
   if (!response.ok) throw new Error(`The Claude Code artifact answered ${response.status}.`);

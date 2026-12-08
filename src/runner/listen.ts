@@ -23,7 +23,6 @@ import {
   containerExecutorId,
   DockerOpencodeTaskRuntime,
 } from "./docker-task-runtime";
-import { stalledExecutorDownload } from "./executor-artifact";
 import type Docker from "dockerode";
 import { proxy } from "hono/proxy";
 import { jwtVerify, SignJWT } from "jose";
@@ -39,58 +38,29 @@ import {
   unreadableAnswer,
 } from "../commands";
 
-/**
- * What this CLI needs of a claimed Task to start it: a Run status, a machine size and a platform it
- * knows. It reports a Task with any other as a start failure (DEC-clients-fail-only-on-what-they-use).
- */
 const runnableTaskSchema = Type.Object({
   status: Type.Enum(runStatuses),
   machineSize: Type.Enum(machineSizes),
   platform: Type.Enum(opencodeDaemonPlatforms),
 });
 
-/** A claim answer whose Task's ID reads, so the Runner can report that Task even if the rest doesn't. */
 const claimedTaskSchema = Type.Object({ task: Type.Object({ id: Type.String({ minLength: 1 }) }) });
 
-/** The relay's signing key and port, kept so that running executors outlast a listener restart. */
 const relayStateSchema = Type.Object({
   key: Type.String({ minLength: 43 }),
   port: Type.Integer({ minimum: 1, maximum: 65_535 }),
 });
 
-/**
- * Runs the Runner. Each executor reaches only this listener's relay, with a token that only the
- * relay accepts. The relay forwards the executor's Task callbacks to the API with the Runner
- * credential and names the token's Task in `devboxes-task`.
- *
- * One listener holds a Runner (DEC-one-listener-holds-each-runner). This one names itself to the
- * API by a one-way digest, under its own label, of its Docker engine's ID and its relay key: the
- * same after a restart on this engine with this state directory, and another for a copy of the
- * state directory on another engine. It ends when another listener holds the Runner, and at an API
- * answer it can't read, which only the current CLI can. Stopped by a signal, it lets go of the
- * Runner unless a Task's container still runs on this machine.
- */
 export const listen = async (options: {
   apiOrigin: string;
   tokenFile: string;
   stateDirectory: string;
-  /** The most CPUs and GiB of memory its owner lets devboxes use; the whole machine when unset. */
   cpus?: number;
   memoryGiB?: number;
 }) => {
-  /**
-   * Whether only this user can read or change a file. Windows synthesizes a stat's mode from file
-   * attributes and reports no owner, so there the file's access-control list decides.
-   */
   const ownedPrivately = (metadata: { uid: number; mode: number }) =>
     process.platform === "win32" ||
     (metadata.uid === process.getuid?.() && (metadata.mode & 0o077) === 0);
-  /**
-   * The text of file `path`, or null when it does not exist. It is read through the handle whose
-   * owner and mode were checked, so what is checked is what is read, and opened without blocking,
-   * so a FIFO cannot hang it. `flags` adds open flags, such as `O_NOFOLLOW` to refuse a symbolic
-   * link. A file that is not private, or that this user cannot open, throws `refusal`.
-   */
   const readPrivately = async (path: string, flags: number, refusal: CommandError) => {
     const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | flags).catch(
       (error: NodeJS.ErrnoException) => {
@@ -190,6 +160,7 @@ export const listen = async (options: {
     hostname,
     port: relayState?.port ?? 0,
     idleTimeout: 0,
+    maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     development: false,
     async fetch(request) {
       const { pathname, search } = new URL(request.url);
@@ -205,13 +176,13 @@ export const listen = async (options: {
         request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "",
         relayKey,
         { algorithms: ["HS256"] },
-      ).catch(() => null);
-      if (!verified?.payload.sub)
+      ).catch((error: Error) => error);
+      if (verified instanceof Error || !verified.payload.sub)
         return Response.json(
           {
             error: {
               code: "RUN_TOKEN_INVALID",
-              message: "The Run credential does not belong to this Runner.",
+              message: `The Run credential does not belong to this Runner.${verified instanceof Error ? ` ${verified.message}` : ""}`,
             },
           },
           { status: 401 },
@@ -252,9 +223,7 @@ export const listen = async (options: {
     body: JsonValue,
   ): Promise<Static<(typeof runnerAnswers)[Operation]>> =>
     parseResponse(runnerAnswers[operation], await request(operation, body), operation);
-  /** Each Task this CLI left alone, by what in it this CLI doesn't know, as it last logged it. */
   const leftAlone = new Map<string, string>();
-  /** Leaves Task `taskId` and its executor as they are because of `unknown`, and logs it once. */
   const leaveAlone = (taskId: string, unknown: string) => {
     if (leftAlone.get(taskId) !== unknown)
       console.error(
@@ -262,19 +231,12 @@ export const listen = async (options: {
       );
     leftAlone.set(taskId, unknown);
   };
-  /** Whether `status` is a Run status this CLI knows; it leaves a Task in any other alone. */
   const knows = (taskId: string, status: string) => {
     if ((runStatuses as readonly string[]).includes(status)) return true;
     leaveAlone(taskId, `the Run status ${status}`);
     return false;
   };
   let stopping = false;
-  /**
-   * Whether something asked for the next look since the last one began: a `wake` event of the API's
-   * events stream, which sends one as it opens, a Task container's start, stop or removal, a
-   * reconnection to Docker's events, the moment the claim answered in `wakeAt`, a finished start, a
-   * retry after a failed look, or a stop. Asks that arrive while a look runs merge into the next one.
-   */
   let asked = false;
   let rouse: (() => void) | null = null;
   const wake = () => {
@@ -286,18 +248,9 @@ export const listen = async (options: {
     stopping = true;
     wake();
   };
-  /**
-   * The executor digest the Runner is downloading or downloaded ahead of its Tasks. A failed
-   * download clears it, so a later claim tries again.
-   */
   let prefetched: string | null = null;
   let identified: string | null = null;
-  /**
-   * This Runner's id (`/identify`), which labels the containers it creates. A look asks for it once,
-   * so a failed call fails that look, which the loop retries.
-   */
   const runnerId = async () => (identified ??= (await api("identify", {})).id);
-  /** The relay's token for Task `taskId`, which its executor reads from stdin when it starts. */
   const relayToken = (taskId: string) =>
     new SignJWT().setProtectedHeader({ alg: "HS256" }).setSubject(taskId).sign(relayKey);
   const startCreated = async (
@@ -328,11 +281,6 @@ export const listen = async (options: {
       console.info(`Started Task ${task.id} in ${created.Name.slice(1)}.`);
     }
   };
-  /**
-   * The Task starts in progress, by Task ID. An image pull or an executor download can outlast the
-   * API's heartbeat window, so a start runs beside the looks, and its failure surfaces on the look
-   * that its end asks for.
-   */
   const starting = new Map<string, Promise<void>>();
   let startFailure: {
     taskId: string;
@@ -371,10 +319,6 @@ export const listen = async (options: {
     status === 401 ||
     status === 403 ||
     (!connected && (status === 404 || status === 422));
-  /**
-   * Logs the API's refusal of a report about Task `taskId` and lets the look go on to the other
-   * Tasks. A refusal that ends the listener, and a server error, fail the look.
-   */
   const refusedReport = (taskId: string) => (refusal: Error) => {
     if (
       refusal instanceof CommandError &&
@@ -384,25 +328,9 @@ export const listen = async (options: {
       return console.error(`The report about Task ${taskId} was refused: ${refusal}`);
     throw refusal;
   };
-  /**
-   * Reports that Task `taskId` could not start, for `reason`, which the person sees once its retries
-   * are spent (DEC-runner-start-failures-retry).
-   */
   const reportStartFailure = (taskId: string, reason: string) =>
     api("reconcile", { taskId, observation: "start-failed", reason }).catch(refusedReport(taskId));
-  /** How many claims answered so far, so only the latest claim's `wakeAt` asks for a look. */
   let claims = 0;
-  /**
-   * One look: reports what this machine's containers of the Runner's Tasks show (`/assignments`,
-   * `/reconcile`), removes the containers the Runner created for Tasks it no longer holds, as after
-   * devboxes offered them to another Runner while this one was silent, then, while no start runs,
-   * claims the next Task (`/claim`). It finds a Task's container by the labels the Runner gave it,
-   * so another Runner's containers on the same engine are never its own. It judges what the Runner
-   * holds by what was true when it read `/assignments`: a start that ran then may report its
-   * container after the read, so its Task's container stays. A start begins only from a claim,
-   * which a look makes after its cleanup, so none begins in between. It answers null, or the
-   * failure the loop retries after a backoff.
-   */
   const look = async () => {
     try {
       const startedBefore = new Set(starting.keys());
@@ -437,7 +365,12 @@ export const listen = async (options: {
         }
         const reason =
           !executor.State.Running && executor.State.ExitCode !== 0
-            ? await runtime.lastErrorLine(executor.Id)
+            ? await runtime.standardError(executor.Id).catch((error: Error) => {
+                console.error(
+                  `Docker did not give Task ${task.id}'s executor output: ${error.message}`,
+                );
+                return null;
+              })
             : null;
         const result = await api("reconcile", {
           taskId: task.id,
@@ -539,9 +472,7 @@ export const listen = async (options: {
                       taskId: task.id,
                       reason:
                         error instanceof Error
-                          ? error.name === "TimeoutError"
-                            ? stalledExecutorDownload(task.daemon.url, error.message)
-                            : error.message || error.name
+                          ? error.message || error.name
                           : CommandError.from(error).message,
                       error: CommandError.from(error),
                     };
@@ -560,14 +491,8 @@ export const listen = async (options: {
       throw error;
     }
   };
-  /** How long to wait before trying again after `failures` failures in a row. */
   const backoff = (failures: number) =>
     Math.min(60_000, 5_000 * 2 ** failures) * (0.5 + Math.random() / 2);
-  /**
-   * Reads the API's events stream for this listener once, asking for a look on each `wake` event,
-   * the first of which the API sends as the stream opens, since a stream opened again may have
-   * missed one. It answers whether the stream opened, once it ends; a refusal throws.
-   */
   const readEvents = async () => {
     let opened = false;
     await readServerEvents(
@@ -580,13 +505,7 @@ export const listen = async (options: {
     );
     return opened;
   };
-  /** How many times the listener connected to Docker's events. */
   let dockerConnections = 0;
-  /**
-   * Follows Docker's events for the containers of Tasks once, asking for a look when a container
-   * starts, dies or goes, and when it connects again, since it may have missed one meanwhile. It
-   * answers whether it connected, once the events end or fail.
-   */
   const readDockerEvents = async () => {
     const events = await runtime.docker.getEvents({
       filters: {
@@ -596,32 +515,32 @@ export const listen = async (options: {
       },
     });
     if (dockerConnections++ > 0) wake();
-    await new Promise((ended) => {
+    await new Promise((ended, failed) => {
       events.on("data", wake);
       events.once("end", ended);
-      events.once("error", ended);
+      events.once("error", failed);
     });
     return true;
   };
-  /**
-   * Runs `read` until the listener stops. When it ends or fails, it asks for a look, whose calls
-   * report what failed, and runs again after a backoff that grows while it keeps failing.
-   */
-  const follow = async (read: () => Promise<boolean>) => {
+  const follow = async (stream: string, read: () => Promise<boolean>) => {
+    let reported = false;
     for (let failed = 1; !stopping;) {
-      failed = (await read().catch(() => false)) ? 1 : failed + 1;
+      const opened = await read().catch((error: Error) => {
+        if (!reported && !stopping && !(error instanceof CommandError && endsListener(error)))
+          console.error(`devboxes lost ${stream}, and reads it again: ${error.message}`);
+        reported = true;
+        return false;
+      });
+      if (opened) reported = false;
+      failed = opened ? 1 : failed + 1;
       if (stopping) return;
       wake();
       await Bun.sleep(backoff(failed));
     }
   };
-  /**
-   * The refusal of the last answer this CLI couldn't read, which it logged. It logs the same refusal
-   * once, and keeps asking with backoff, so it carries on by itself once the answer reads again.
-   */
   let unreadable: string | null = null;
-  void follow(readEvents);
-  void follow(readDockerEvents);
+  void follow("the API's wake stream", readEvents);
+  void follow("Docker's container events", readDockerEvents);
   try {
     while (!stopping) {
       if (!asked)

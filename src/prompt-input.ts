@@ -21,10 +21,6 @@ const organizationsSchema = Type.Object({
     Type.Object({ id: Type.String(), name: Type.String(), role: Type.String() }),
   ),
 });
-/**
- * What a command's contract says about who may run it: the roles, which decide the Organizations
- * offered, and `delegable: false` when a delegation token may not.
- */
 const callersSchema = Type.Object({
   roles: Type.Array(Type.String()),
   delegable: Type.Optional(Type.Literal(false)),
@@ -42,7 +38,6 @@ const listedSchema = Type.Array(
 
 type PromptContext = { connection: CommandConnection; description: CommandDescription };
 
-/** The answer to `prompt`, or CANCELLED when the person cancels it. */
 export const answered = async <Answer>(prompt: Promise<Answer>) => {
   const answer = await prompt;
   if (isCancel(answer)) throw new CommandError("CANCELLED", "Command cancelled.");
@@ -62,12 +57,6 @@ const types = (field: Field) =>
 const problem = (field: Field, value: JsonValue) =>
   Value.Check(field, value) ? undefined : describeErrors(field, value);
 
-/**
- * The items of the list operation that names what an `<thing>Id` field takes, such as
- * organizations.list for organizationId, or undefined when there is none that the input gathered
- * so far can call, or when the list refuses, so the person types the ID instead. A list answers an
- * array or an object that holds the array under `<thing>s`.
- */
 const listed = async (context: PromptContext, name: string, scope: Record<string, JsonValue>) => {
   if (!name.endsWith("Id")) return undefined;
   const plural = `${name.slice(0, -2)}s`;
@@ -97,10 +86,6 @@ const listed = async (context: PromptContext, name: string, scope: Record<string
   return Value.Check(listedSchema, items) ? items : undefined;
 };
 
-/**
- * Asks for one value of `field` in the terminal. `scope` is the command input gathered so far, which
- * a list operation behind an `<thing>Id` field may need.
- */
 export const promptField = async (
   context: PromptContext,
   path: string,
@@ -228,10 +213,6 @@ export const promptField = async (
   );
 };
 
-/**
- * Asks for the required properties of an object in order, then offers its optional ones. `value`
- * holds properties already known, which are not asked again.
- */
 const promptObject = async (
   context: PromptContext,
   path: string,
@@ -265,7 +246,6 @@ const promptObject = async (
   return value;
 };
 
-/** Refuses, before any request, a command outside a terminal that names no Organization. */
 export const requireOrganization = (interactive: boolean, named: string | undefined) => {
   if (!interactive && named === undefined)
     throw new CommandError(
@@ -274,14 +254,6 @@ export const requireOrganization = (interactive: boolean, named: string | undefi
     );
 };
 
-/**
- * The Organization that `operationId` runs in: the one with the ID `named`, which the person must
- * belong to, or else the one they choose in the terminal, asked with `question`, among those where
- * their role is one the command's contract names. `deed` says what the command does, such as "add a
- * Runner". ORGANIZATION_NOT_FOUND when the person belongs to no such Organization. Only an account
- * session lists Organizations, so a delegation token that names none gets ORGANIZATION_REQUIRED for a
- * command its contract lets it run, before any list.
- */
 export const chooseOrganization = async (
   context: PromptContext,
   operationId: string,
@@ -332,10 +304,6 @@ export const chooseOrganization = async (
   );
 };
 
-/**
- * Asks in the terminal for the input of `operationId`, field by field, from the input schema the
- * API advertises for it. An Organization-bound token's Organization is not asked for.
- */
 export const promptCommandInput = async (context: PromptContext, operationId: string) => {
   const operation = advertisedCommand(context.description, operationId);
   const schema = commandInputSchema(operation);

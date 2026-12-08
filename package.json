@@ -1,6 +1,6 @@
 {
   "name": "devboxes",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "private": true,
   "description": "devboxes CLI: discover and invoke application commands, authenticate, run execution capacity, and serve stdio MCP.",
   "homepage": "https://github.com/firatoezcan/devboxes-cli#readme",
@@ -34,12 +34,12 @@
     "@types/dockerode": "^4.0.1",
     "@types/node": "^26.6.5",
     "@types/tar-stream": "3.1.5",
-    "bun-types": "1.4.4",
+    "bun-types": "1.4.5",
     "drizzle-orm": "1.0.0-rc.5",
     "tsrs": "7.1.0-beta.tsrs2"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   },
   "exports": {
     "./protocol/*": "./src/protocol/*.ts"
@@ -52,8 +52,8 @@
     "test:full": "bun test --isolate --no-orphans --timeout 60000"
   },
   "patchedDependencies": {
-    "@voidzero-dev/vite-plus-core@8.3.8000": "patches/@voidzero-dev__vite-plus-core@8.3.8000.patch",
     "better-auth@1.7.13": "patches/better-auth.patch",
-    "drizzle-kit@1.0.0-rc.5": "patches/drizzle-kit@1.0.0-rc.5.patch"
+    "drizzle-kit@1.0.0-rc.5": "patches/drizzle-kit@1.0.0-rc.5.patch",
+    "@tanstack/react-router@1.170.46": "patches/@tanstack__react-router@1.170.46.patch"
   }
 }

@@ -4,27 +4,16 @@ import Value from "typebox/value";
 import type { JsonValue } from "./json";
 import { describeErrors } from "../values/validation-errors";
 
-/** The API's OpenAPI document, as `/api/openapi/json` serves it. */
 export const commandDocumentSchema = Type.Object({
   openapi: Type.String(),
   paths: Type.Record(Type.String(), Type.Object({ post: Type.Optional(Type.Unknown()) })),
   components: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
-/**
- * The roles a member of an Organization holds. A contract that names them all lets every member
- * call the command.
- */
 export const organizationRoles = ["owner", "admin", "member", "reviewer", "viewer"] as const;
 
-/** The roles that add or replace a credential, and finish a setup that stores one. */
 export const credentialRoles: readonly (typeof organizationRoles)[number][] = ["owner", "admin"];
 
-/**
- * The roles a member with `role` grants, and whose members and invitations they act on: every role
- * for an owner, every role but owner for an admin, and none for anyone else, since only an owner
- * grants the owner role or acts on an owner (DEC-admins-all-but-money).
- */
 export const grantableRoles = (
   role: (typeof organizationRoles)[number] | null | undefined,
 ): readonly (typeof organizationRoles)[number][] =>
@@ -34,16 +23,27 @@ export const grantableRoles = (
       ? organizationRoles.filter((each) => each !== "owner")
       : [];
 
+export const capabilitySteps = [
+  "pull_request",
+  "running",
+  "questions",
+  "artifacts",
+  "other_thread",
+] as const;
+
+export type CapabilityStep = (typeof capabilitySteps)[number];
+
 const sharedFields = {
   delegable: Type.Optional(Type.Literal(false)),
   chat: Type.Optional(
     Type.Union([Type.Literal("policy"), Type.Literal("private"), Type.Literal("always")]),
   ),
-  authority: Type.String({ minLength: 1 }),
+  authority: Type.Optional(Type.String({ minLength: 1 })),
   shipped: Type.Optional(
     Type.Object({
       on: Type.String({ format: "date" }),
       note: Type.String({ pattern: "^[^\\n]+$" }),
+      step: Type.Optional(Type.Enum(capabilitySteps)),
     }),
   ),
 };
@@ -56,28 +56,9 @@ const contractFields = {
   ...sharedFields,
 };
 
-/**
- * What follows a person's approval of a Chat turn's held write, as the CLI's command guide
- * (devboxes_invoke), the ELEVATION_REQUIRED refusal and integrations.call's description tell
- * Chat's model (DEC-approval-continues-the-request).
- */
 export const approvedHeldWrite =
   "Once it's approved, you go on with the request in this thread, in a new turn that makes the same call, so don't call it again in this turn.";
 
-/**
- * Why a write is elevated: it spends money; changes who can do or see what; hands over or replaces
- * a credential; destroys data that can't be restored; or acts outside devboxes in the
- * Organization's name. A write that does none of these, or that can be undone, is `false`. An
- * account session makes an `access` or `credential` write only within 5 minutes of signing in, and
- * any other elevated write within an hour (DEC-recent-sign-in-five-or-sixty-minutes); it is
- * otherwise refused with SESSION_NOT_FRESH: sign in again in the browser or with `devboxes login`. A
- * member delegation makes one only if a session signed in within that window created it, and is
- * otherwise refused with DELEGATION_NOT_FRESH: the member makes the change after signing in, or
- * creates the delegation again. A Run's delegation makes the elevated writes a Blueprint may grant,
- * `runElevatedOperations`, whatever the sign-in that started the Run. A Chat turn's elevated write
- * runs once a member with one of its `approverRoles` approves it
- * (DEC-approval-continues-the-request).
- */
 const elevationSchema = Type.Union([
   Type.Literal(false),
   Type.Literal("money"),
@@ -89,48 +70,6 @@ const elevationSchema = Type.Union([
 
 export type Elevation = Static<typeof elevationSchema>;
 
-/**
- * A command's contract: `does`, what the command lets devboxes do, as an infinitive phrase that
- * completes "lets devboxes …" and "asked devboxes to …", without a final period, which the
- * document serves capitalized as the command's `summary` and every reader shows a person in place
- * of the operationId; whether it only reads or also writes, which is the level a grant of its
- * resource needs (`grants`); for a write, the class that makes
- * it `elevated`, which laws/LAWS.bend states for each class; the Organization roles that may call
- * it, none for a command that takes no Organization; `lifecycle: "any"` when it also runs on an
- * Organization that is archived or being deleted; `crossProject: "referable"` when a Chat
- * delegation may also name a Project its conversation doesn't route, if that Project's issues are
- * referable, the conversation is a chat platform's Channel or the web app's Chat, and every person
- * its turn answers is linked to a member who holds one of the contract's roles, which
- * law:only-issue-reads-cross-projects allows only issues.read (DEC-referable-project-issues); `delegable: false` when only a
- * person's session may call it, never a member delegation; `chat` when a Chat delegation may hold
- * it: `policy` when the Chat policy's resources grant it, `private` when they grant it and the
- * conversation is the asker's own web Chat conversation, which nobody else reads, as
- * law:personal-data-answers-privately requires of every command on a person's own account
- * (DEC-personal-data-answers-privately), and `always` when every Chat turn may
- * call it whatever its policy lists, which only the listings of Projects and work setups, reading a
- * tracker conversation's own issue, opening the turn's own conversation log, and sending the asker
- * the link that links their chat account are
- * (DEC-approval-continues-the-request); without it, the
- * command refuses a Chat token; who may call it, in words; and, once it is usable from Chat,
- * `shipped`: the day and a one-line note on what it lets devboxes do. A Chat turn calls a command
- * under the Organization's Chat policy, and the roles bind the people the turn
- * answers only where the route names a `chatRequester` action. A read is never elevated. A write
- * states `elevated: false` too, so dropping the flag can't pass unseen. An elevated write that
- * Chat holds for approval names the `approverRoles` whose members approve it, which
- * law:chat-held-writes-name-approvers requires of exactly those writes; while the write is
- * elevated, a Chat turn calls it only for a person linked to a member with one of them.
- * `elevatedWhen: "sensitive"` makes a write elevated by its class only while what its input names
- * is marked sensitive, which law:only-integration-calls-elevated-when-sensitive allows only
- * integrations.call, and whose route must then declare `sensitiveConnection`. Such a write names
- * `chatRequesterRoles` too, which law:chat-requesters-only-where-elevation-is-conditional requires
- * of exactly those writes: while it isn't elevated, a Chat turn calls it only for a person linked
- * to a member with one of them. `instructsWork` marks a write that instructs a Session's work: on a
- * team, a Session started on its page takes it only from the person who started it, which the
- * `command` macro enforces and law:work-instructions-named pins by name
- * (DEC-page-sessions-are-their-starters-on-teams). `postsAtOnce` marks a write that people may see
- * the moment it runs, in the Chat thread, the tracker or GitHub, which an interrupted turn's writes say as `posted`
- * and law:posting-writes-named pins by name (DEC-interrupted-writes-say-posted).
- */
 export const commandContractSchema = Type.Union([
   Type.Object({ effect: Type.Literal("read"), ...contractFields }, { additionalProperties: false }),
   Type.Object(
@@ -150,6 +89,7 @@ export const commandContractSchema = Type.Union([
       ),
       instructsWork: Type.Optional(Type.Literal(true)),
       postsAtOnce: Type.Optional(Type.Literal(true)),
+      chatOwnRequests: Type.Optional(Type.Literal(true)),
       ...contractFields,
     },
     { additionalProperties: false },
@@ -158,10 +98,6 @@ export const commandContractSchema = Type.Union([
 
 export type CommandContract = Static<typeof commandContractSchema>;
 
-/**
- * Each `x-devboxes` of the served document, which the API serves without `does`. The dashboard,
- * which ships with the API, reads it whole, and the laws prove that every served contract has it.
- */
 const servedFields = { roles: Type.Array(Type.String()), ...sharedFields };
 export const servedContractSchema = Type.Union([
   Type.Object({ effect: Type.Literal("read"), ...servedFields }),
@@ -173,22 +109,20 @@ export const servedContractSchema = Type.Union([
   }),
 ]);
 
-/**
- * The class that makes a call of `contract` elevated, or false when it isn't: a read's is false,
- * and an `elevatedWhen: "sensitive"` write's is its class only while what the call names is
- * `sensitive`.
- */
 export const elevationOf = (contract: CommandContract, sensitive: boolean): Elevation =>
   contract.effect === "write" && (contract.elevatedWhen !== "sensitive" || sensitive)
     ? contract.elevated
     : false;
 
-/**
- * What every client reads of a served command: its operationId, its summary and its `effect` as
- * text. An installed CLI shows the rest of the contract as the API serves it and reads no more of
- * it than the command it runs needs, so a contract change it doesn't use breaks nothing
- * (DEC-clients-fail-only-on-what-they-use).
- */
+export const sensitiveByConnection = (contract: CommandContract) =>
+  contract.effect === "write" && contract.elevatedWhen === "sensitive";
+
+export const callerRoles = (
+  contract: CommandContract,
+  call: { sensitive: boolean; run: boolean },
+): readonly (typeof organizationRoles)[number][] =>
+  call.sensitive ? (call.run ? organizationRoles : ["owner", "admin"]) : contract.roles;
+
 const operationSchema = Type.Object({
   operationId: Type.String({ minLength: 1 }),
   summary: Type.String({ minLength: 1 }),
@@ -199,7 +133,6 @@ const operationSchema = Type.Object({
 
 export type CatalogCommand = Static<typeof operationSchema> & { path: string; method: "POST" };
 
-/** The body of every command failure, which the document's components state. */
 const failureComponents = Type.Object({
   schemas: Type.Object({
     CommandError: Type.Object({
@@ -211,7 +144,6 @@ const failureComponents = Type.Object({
   }),
 });
 
-/** What the served document changes in an operation: its contract and its responses. */
 const servedOperationSchema = Type.Object({
   operationId: Type.Optional(Type.String()),
   "x-devboxes": Type.Optional(Type.Unknown()),
@@ -219,22 +151,11 @@ const servedOperationSchema = Type.Object({
   responses: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
-/**
- * Where the served document finds the details of a command's failures: each detail code's schema,
- * and the detail codes that each command's own code raises, by operationId, as the API derives
- * them from its source.
- */
 export type DetailCodeSources = {
   schemas: Readonly<Record<string, TSchema>>;
   raised: Readonly<Record<string, readonly string[]>>;
 };
 
-/**
- * The detail codes that a command can raise (DEC-command-errors-per-command): those its own code
- * raises, as `raised` lists them by operationId, INVALID_INPUT when it takes a body, which the API's
- * validation refuses, and ELEVATION_REQUIRED for a write that names `approverRoles`, which Chat
- * holds for approval.
- */
 export const detailCodesOf = (
   command: { operationId: string; contract: CommandContract; takesBody: boolean },
   raised: DetailCodeSources["raised"],
@@ -246,45 +167,23 @@ export const detailCodesOf = (
   return [...codes].sort();
 };
 
-/** FNV-1a's 32-bit offset basis and prime, which hash a set of detail codes into its response's name. */
 const fnvOffsetBasis = 0x811c9dc5;
 const fnvPrime = 0x01000193;
 
-/** A schema of an object. */
 const objectSchema = Type.Object({ type: Type.Literal("object") });
 
-/**
- * Closes `node`, a schema of an object that declares no `additionalProperties`, as the API closes it
- * when it validates a request (Elysia's `normalize: false`), so the document states that a request
- * with another field is refused. Every other node stays. A `JSON.stringify` replacer, so it reaches
- * every object in a schema.
- */
 const closedObject = (_key: string, node: JsonValue) =>
   Value.Check(objectSchema, node) && !("additionalProperties" in node)
     ? { ...node, additionalProperties: false }
     : node;
 
-/** A schema that names itself, which an answer states once in the document's components. */
 const identifiedSchema = Type.Object({ $id: Type.String() });
 
-/** A named schema whose single type OpenAPI 3.1 widened with `null`. */
 const nullableIdentifiedSchema = Type.Object({
   $id: Type.String(),
   type: Type.Tuple([Type.String(), Type.Literal("null")]),
 });
 
-/**
- * The document as the API serves it: each request body closes its objects (`closedObject`) and
- * states every schema inline without its `$id`, since an installed CLI checks and prompts for a
- * body's fields from the inline schema (DEC-clients-fail-only-on-what-they-use). An answer states
- * each schema that carries an `$id` once, open like every answer, under
- * `components.schemas.<$id>`, and refers to it wherever it's used. Each contract leaves out `does`.
- * A command's failures are one `4XX` and one `5XX` response, a CommandError body that refers to the
- * details schemas of only the codes `detailCodesOf` gives its command. A command that raises none
- * refers to `components.responses.CommandError`, and one that does to the `CommandError.<hash>`
- * response of its set of codes, named by a hash of the set, so the name stays while the set does.
- * The document states the details schemas of only the codes some command raises.
- */
 export const servedDocument = (
   document: Static<typeof commandDocumentSchema>,
   sources: DetailCodeSources,
@@ -447,18 +346,11 @@ export const servedDocument = (
   };
 };
 
-/** The operationId `<resource>.<verb>` of a command's path `/api/commands/<resource>/<verb>`, or null. */
 export const commandOperationId = (path: string) => {
   const route = /^\/api\/commands\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/.exec(path);
   return route ? `${route[1]}.${route[2]}` : null;
 };
 
-/**
- * The commands of the API's OpenAPI document: every POST under `/api/commands/<resource>/<verb>`
- * whose operation this module reads, with the operationId `<resource>.<verb>`. Each other command
- * is `unreadable`, named by its path's operationId with what in it doesn't parse, so a client
- * built before the API changed one operation still reads all the others.
- */
 export const catalogCommands = (document: Static<typeof commandDocumentSchema>) => {
   const commands: CatalogCommand[] = [];
   const unreadable: { operationId: string; problem: string }[] = [];
@@ -475,7 +367,6 @@ export const catalogCommands = (document: Static<typeof commandDocumentSchema>) 
   return { commands, unreadable };
 };
 
-/** The section and name of the component that JSON pointer `reference` names, or null for another pointer. */
 const componentReference = (reference: string) => {
   const [section, name] = (/^#\/components\/([^/]+)\/([^/]+)$/.exec(reference) ?? [])
     .slice(1)
@@ -483,7 +374,6 @@ const componentReference = (reference: string) => {
   return section && name ? { section, name } : null;
 };
 
-/** Every `$ref` in `value`, at any depth. */
 const references = (value: JsonValue | CatalogCommand) => {
   const found: string[] = [];
   JSON.stringify(value, (key, child: JsonValue) => {
@@ -496,15 +386,6 @@ const references = (value: JsonValue | CatalogCommand) => {
 const describedResponseSchema = Type.Object({ description: Type.String() });
 const responseReferenceSchema = Type.Object({ $ref: Type.String() });
 
-/**
- * The manual of `operationId`, a command that `document` serves, or null when it serves none by
- * that name: its operation with only the components it refers to, directly or through another
- * component. The short manual, everyone's default (DEC-one-short-manual), gives each distinct
- * failure as one response, keyed by its statuses joined with "/", that holds only its description,
- * which names the codes that carry details, so it carries no component that only failures refer
- * to. A failed call answers with its own code, message and details. The `full` manual keeps every
- * response as the document serves it.
- */
 export const commandManual = (
   document: Static<typeof commandDocumentSchema>,
   operationId: string,
@@ -552,24 +433,12 @@ export const commandManual = (
   return { openapi: document.openapi, commands: [operation], components: referred };
 };
 
-/** The resource of an operation: the part of its operationId before the dot. */
 export const resourceOf = (operationId: string) => operationId.split(".", 1)[0] ?? operationId;
 
-/** The level a grant gives one resource. */
 export type GrantLevel = "read" | "write";
 
-/**
- * The grant of a delegation token or a Chat policy: a level for each resource, as Stripe
- * restricted keys store it (DEC-delegation-grants-resource-level). A grant names no operation, so
- * an operation added to a granted resource reaches it, and renaming an operation inside its
- * resource changes no grant.
- */
 export type ResourceGrants = Record<string, GrantLevel>;
 
-/**
- * Whether `resources` grant the operation `operationId`, whose contract names `effect`: `write` on
- * its resource grants every operation of it, and `read` those whose `effect` is `read`.
- */
 export const grants = (
   resources: ResourceGrants,
   operationId: string,
@@ -579,10 +448,6 @@ export const grants = (
   return level === "write" || (level === "read" && effect === "read");
 };
 
-/**
- * The resources of `resources` whose level grants none of `contracts`, the operations a holder can
- * call: a resource the holder has no operation of, and `read` on one where it has only writes.
- */
 export const ungrantedResources = (
   resources: ResourceGrants,
   contracts: Iterable<readonly [operationId: string, contract: CommandContract]>,
@@ -595,17 +460,8 @@ export const ungrantedResources = (
   return Object.keys(resources).filter((resource) => !granted.has(resource));
 };
 
-/**
- * What a delegation token can hold of one resource: the operations that each level grants, and the
- * elevated ones among them.
- */
 export type DelegationResource = Record<GrantLevel, string[]> & { elevated: string[] };
 
-/**
- * The resources that grants of `operations` reach, each with the operations each level grants and
- * the elevated ones among them. A token's are the served commands without `delegable: false`; a
- * Chat policy's are the contracts whose `chat` is `policy` (`chatResources`).
- */
 export const delegationResources = (
   operations: Iterable<
     readonly [
@@ -626,11 +482,6 @@ export const delegationResources = (
   return resources;
 };
 
-/**
- * The resources a delegation token can reach in `document`: the served commands without
- * `delegable: false`. The dashboard ships with the API, so this reads every contract whole and
- * fails on a command it can't read instead of leaving it out.
- */
 export const tokenResources = (document: Static<typeof commandDocumentSchema>) => {
   const { commands, unreadable } = catalogCommands(document);
   if (unreadable.length > 0)
