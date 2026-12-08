@@ -1,0 +1,52 @@
+diff --git a/dist/cjs/Match.cjs b/dist/cjs/Match.cjs
+index dcffead..cebed3c 100644
+--- a/dist/cjs/Match.cjs
++++ b/dist/cjs/Match.cjs
+@@ -52,7 +52,7 @@ function matchView(router, match) {
+ 		children: content
+ 	});
+ 	if (routeErrorComponent) content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_CatchBoundary.CatchBoundary, {
+-		getResetKey: () => match,
++		getResetKey: () => match.status === "error" ? match.error : match,
+ 		errorComponent: routeErrorComponent,
+ 		onCatch: (error, errorInfo) => {
+ 			if ((0, _tanstack_router_core.isNotFound)(error)) {
+diff --git a/dist/cjs/Matches.cjs b/dist/cjs/Matches.cjs
+index f4dd906..7f1a3ee 100644
+--- a/dist/cjs/Matches.cjs
++++ b/dist/cjs/Matches.cjs
+@@ -39,7 +39,7 @@ function MatchesInner() {
+ 	}, [acknowledgement, matches]);
+ 	const matchComponent = routeId ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_Match.Match, { routeId }) : null;
+ 	return router.options.disableGlobalCatchBoundary ? matchComponent : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_CatchBoundary.CatchBoundary, {
+-		getResetKey: () => match,
++		getResetKey: () => match?.status === "error" ? match.error : match,
+ 		onCatch: process.env.NODE_ENV !== "production" ? (error) => {
+ 			console.warn(`Warning: The following error wasn't caught by any route! At the very least, consider setting an 'errorComponent' in your RootRoute!`);
+ 			console.warn("Warning:", error);
+diff --git a/dist/esm/Match.js b/dist/esm/Match.js
+index a7856af..4e49887 100644
+--- a/dist/esm/Match.js
++++ b/dist/esm/Match.js
+@@ -50,7 +50,7 @@ function matchView(router, match) {
+ 		children: content
+ 	});
+ 	if (routeErrorComponent) content = /* @__PURE__ */ jsx(CatchBoundary, {
+-		getResetKey: () => match,
++		getResetKey: () => match.status === "error" ? match.error : match,
+ 		errorComponent: routeErrorComponent,
+ 		onCatch: (error, errorInfo) => {
+ 			if (isNotFound(error)) {
+diff --git a/dist/esm/Matches.js b/dist/esm/Matches.js
+index df3e30a..e7c5193 100644
+--- a/dist/esm/Matches.js
++++ b/dist/esm/Matches.js
+@@ -37,7 +37,7 @@ function MatchesInner() {
+ 	}, [acknowledgement, matches]);
+ 	const matchComponent = routeId ? /* @__PURE__ */ jsx(Match, { routeId }) : null;
+ 	return router.options.disableGlobalCatchBoundary ? matchComponent : /* @__PURE__ */ jsx(CatchBoundary, {
+-		getResetKey: () => match,
++		getResetKey: () => match?.status === "error" ? match.error : match,
+ 		onCatch: process.env.NODE_ENV !== "production" ? (error) => {
+ 			console.warn(`Warning: The following error wasn't caught by any route! At the very least, consider setting an 'errorComponent' in your RootRoute!`);
+ 			console.warn("Warning:", error);

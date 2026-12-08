@@ -1,4 +1,4 @@
-import { devboxesUserAgent } from "@devboxes/protocol/runner-callbacks";
+import { devboxesUserAgent } from "./protocol/runner-callbacks";
 
 import packageJson from "../package.json";
 
