@@ -129,9 +129,8 @@ boundaries, not compatibility guarantees for retired protocols.
 - `packages/devbox/src/runner/executor-artifact.ts` downloads the executor over
   HTTPS and verifies its SHA-256 digest before the Runner mounts it, and
   verifies Claude Code's npm tarball and the binary in it against the SHA-512
-  values that `apps/firops-api/src/execution/claude-code-artifact.ts` pins. An
-  executor download that receives no data for 30 seconds fails with Bun's
-  TimeoutError. A managed Task runs the compiled executor from the API image,
+  values that `apps/firops-api/src/execution/claude-code-artifact.ts` pins. A
+  managed Task runs the compiled executor from the API image,
   which its actor mounts as a volume, instead of downloading it over HTTPS.
 - `apps/elysia-opencode/src/executor/launcher.ts` owns the launchers that run
   the agent's processes and file operations, and a Claude subscription Run's

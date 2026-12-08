@@ -23,7 +23,6 @@ import {
   containerExecutorId,
   DockerOpencodeTaskRuntime,
 } from "@firops/devbox/runner/docker-task-runtime";
-import { stalledExecutorDownload } from "@firops/devbox/runner/executor-artifact";
 import type Docker from "dockerode";
 import { proxy } from "hono/proxy";
 import { jwtVerify, SignJWT } from "jose";
@@ -467,9 +466,7 @@ export const listen = async (options: {
                       taskId: task.id,
                       reason:
                         error instanceof Error
-                          ? error.name === "TimeoutError"
-                            ? stalledExecutorDownload(task.daemon.url, error.message)
-                            : error.message || error.name
+                          ? error.message || error.name
                           : CommandError.from(error).message,
                       error: CommandError.from(error),
                     };
