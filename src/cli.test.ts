@@ -2903,6 +2903,87 @@ describe("devboxes signup and login", () => {
       await api.stop(true);
     }
   });
+  it("warns after a sign-in that the earlier one on the computer stays signed in when the server won't end it, and how the person ends it", async () => {
+    const api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/api/auth/sign-out") return new Response(null, { status: 500 });
+        if (pathname === "/api/auth/device/code")
+          return Response.json({
+            device_code: "device-code",
+            user_code: "ABCDEFGH",
+            verification_uri_complete: new URL("/device?user_code=ABCDEFGH", request.url).href,
+            expires_in: 60,
+            interval: 0,
+          });
+        if (pathname === "/api/auth/device/token")
+          return Response.json({ access_token: "new-session", token_type: "Bearer" });
+        return Response.json({
+          session: {},
+          user: { id: "user", email: "device@example.com", name: "Device", emailVerified: true },
+        });
+      },
+    });
+    const config = join(fixtureDirectory, "earlier-sign-in.json");
+    await Bun.write(
+      config,
+      JSON.stringify({ apiBaseUrl: `${api.url.origin}/api`, sessionToken: "earlier-session.sig" }),
+    );
+    try {
+      const result = await runCli([
+        "--json",
+        "--config",
+        config,
+        "--api",
+        api.url.origin,
+        "login",
+        "--github",
+      ]);
+
+      expect({ exitCode: result.exitCode, warning: JSON.parse(result.stdout).warning }).toEqual({
+        exitCode: 0,
+        warning:
+          "devboxes couldn't end the earlier sign-in on this computer. The server answered with HTTP 500. Find its id with account.devices, then end it with account.sign-out-device.",
+      });
+    } finally {
+      await api.stop(true);
+    }
+  });
+  it("tells the person who couldn't sign out that they're still signed in, and to run logout again", async () => {
+    const api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null, { status: 503 }),
+    });
+    const config = join(fixtureDirectory, "sign-out-refused.json");
+    await Bun.write(
+      config,
+      JSON.stringify({ apiBaseUrl: `${api.url.origin}/api`, sessionToken: "kept-session.sig" }),
+    );
+    try {
+      const result = await runCli([
+        "--json",
+        "--config",
+        config,
+        "--api",
+        api.url.origin,
+        "logout",
+      ]);
+
+      expect({ exitCode: result.exitCode, error: JSON.parse(result.stderr).error }).toMatchObject({
+        exitCode: 1,
+        error: {
+          code: "SIGN_OUT_FAILED",
+          message:
+            "devboxes couldn't sign you out. You're still signed in on this computer. Run devboxes logout again.",
+        },
+      });
+    } finally {
+      await api.stop(true);
+    }
+  });
   it("keeps waiting for browser approval through a temporary server error", async () => {
     const tokenResponses = [
       Response.json(
