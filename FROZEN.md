@@ -22,8 +22,8 @@ boundaries, not compatibility guarantees for retired protocols.
   layout: the uids and gid, the home and workspace paths, the executor
   environment and the executor drain time. The public CLI source carries it.
   `packages/protocol/src/managed-task-runtime.ts` defines the managed Task's
-  actor beside it: the egress proxy's uid and folders, the database proxy's
-  port for each engine, and where the API image's volume and its executor sit.
+  actor beside it: where the egress proxy's CA lands, the port of each
+  database engine, and where the API image's volume and its executor sit.
   `packages/protocol/src/runner-heartbeat.ts` defines the Runner heartbeat
   expiry that the API and the executor share.
 - `packages/protocol/src/task-environment.ts` defines the environment
@@ -143,36 +143,23 @@ boundaries, not compatibility guarantees for retired protocols.
   WorkerPool by the label `devboxes.ai/actor`, which
   `apps/firops-api/src/execution/managed-worker.ts` copies from the Task's size
   template and places by region and architecture. Its executor runs as root
-  with group 1000 and its `egress` container as uid 1003, through the
-  `run_as_user` and `run_as_group` that Firops' carried Substrate patch adds.
-  Before every resume of the actor, it creates the actor's egress policy that
-  `apps/firops-api/src/egress/policy.ts` builds; an actor without one reaches
-  nothing. The API stores the actor's uid from its create answer; an actor
+  with group 1000, through the `run_as_user` and `run_as_group` that Firops'
+  carried Substrate patch adds, with the stand-in Run token as
+  `DEVBOX_RUN_TOKEN` and the egress proxy's CA as `DEVBOX_EGRESS_CA`. Before
+  it creates the attempt's WorkerPool, it creates the CiliumNetworkPolicy that
+  `workerEgressPolicy` in `apps/firops-api/src/egress/policy.ts` builds for the
+  pool's worker Pod, and it creates no pool whose policy Kubernetes refused.
+  The API stores the actor's uid from its create answer; an actor
   under the attempt's name with another uid, a lost create answer included, is
   deleted with its template and pool, and the Run retries with a new attempt
   and an alert.
-- `packages/protocol/src/egress.ts` defines the egress container's
-  environment, the configuration that `apps/firops-api/src/execution/egress.ts`
-  answers at `/api/internal/execution/tasks/egress`, and the files the egress
-  proxy writes to `/run/devboxes/egress` for the executor. Only the Task's
-  `egress`-audience token authenticates there, at
-  `/api/internal/execution/tasks/egress/model`, which answers the model
-  credential's current value, never its Run token. A System Session's
-  egress proxy, whose environment sets `DEVBOX_SYSTEM_MODEL`, reads the system
-  model's credential only at
-  `/api/internal/execution/tasks/egress/system-model`.
-  `apps/firops-api/src/execution/egress-proxy.ts` is the egress proxy,
-  `apps/elysia-opencode/src/executor/executor-proxy.ts` routes the executor
-  through it, and `apps/elysia-opencode/src/executor/execution.ts` reads its
-  files. `apps/firops-api/src/execution/task-api.ts` is the egress proxy's client
-  of the API and its URL check.
 - The payload gives each of a Run's databases (PostgreSQL, ClickHouse, MySQL,
-  MongoDB and Redis) a URL of the database proxy (`packages/database-proxy`) at
-  `DEVBOX_DATABASE_PROXY_HOST`, whose password is a `database-client`-audience
-  token naming that database's key. The proxy trades it at
-  `/api/internal/execution/database-proxy/login`, which
-  `apps/firops-api/src/execution/database-proxy.ts` serves only to the proxy's
-  `DEVBOX_DATABASE_PROXY_CREDENTIAL`, for the address and login of that one
+  MongoDB and Redis) a URL of the database's own host on its engine's port,
+  whose password is the database's stand-in. The egress proxy
+  (`packages/database-proxy`) answers that host and trades the stand-in at
+  `/api/internal/execution/proxy/login`, which
+  `apps/firops-api/src/execution/proxy.ts` serves only to the proxy's
+  `DEVBOX_EGRESS_PROXY_CREDENTIAL`, for the address and login of that one
   database. `packages/database-proxy/tests/fixtures/login.json` holds the
   route's answers, which the proxy's tests serve and the route's own test
   checks.
@@ -207,37 +194,22 @@ module, so the agent's processes, which its launcher runs at uid 1001, cannot
 read its environment, memory or file descriptors.
 
 Admission records a Run's secret bindings, each host-bound secret's key, hosts
-and `swapIn` without its value, in the Run's snapshot. The actor, the payload and
-the egress route read that record, and the payload and the egress route refuse
-the Task with `SECRET_BINDING_CHANGED` when the Project's live secrets no longer
-bind exactly what it records. Every managed Task runs agent-vault in its
-actor's `egress` container, as uid 1003 without capabilities. The egress proxy
-and agent-vault mark themselves non-dumpable before the executor starts, so no
-process of the Task container can read their memory or environment. Only the
-egress container holds the egress token, the Run token and the values of
-host-bound secrets, and only it reads the Run's model credential. agent-vault
-serves its management API on a Unix socket in `/var/lib/devboxes-egress`, a
-32 MiB memory volume that only the egress container mounts, mode 0700 for uid
-1003, and its
-proxy on the actor's loopback. The egress proxy writes the proxy's CA
-certificate, the executor's proxy URL and the agent's proxy URL, each with its
-own proxy session, into the actor's directory `/run/devboxes/egress`, which
-the executor mounts. The executor's URL is mode 0600
-for uid 1003, so bootstrap reads it as root before the privilege drop and keeps
-it only in memory. The executor sends through it only its model requests and its
-requests to the devboxes API, which carry a header whose value only the
-executor's memory holds, so a request whose headers the agent configures, such
-as a remote MCP server's, goes around it. Only the managed launcher sets
-`DEVBOX_EGRESS_DIR` (`executorEnvironment` in
-`packages/protocol/src/task-runtime.ts`). Bootstrap takes it as the sign of a
-managed Task, holds the stand-in Run token, and refuses to start without that
-URL. When the
-payload names bound secrets, the executor refuses to start without the agent's
-proxy URL; with it, the executor gives the agent `HTTPS_PROXY` and a CA bundle
-of the image's trusted CAs plus the proxy's, and redacts the session.
+and `swapIn` without its value, in the Run's snapshot. The worker's policy, the
+payload and the proxy's routes read that record, and the payload and
+`/proxy/swaps` refuse the Task with `SECRET_BINDING_CHANGED` when the Project's
+live secrets no longer bind exactly what it records. A managed Task holds no
+credential. Its Run token, its model credential, its host-bound secrets and its
+databases' passwords are stand-ins `__devboxes_<key>_<HMAC>__`, signed for the
+Task's attempt (`apps/firops-api/src/execution/stand-ins.ts`), which any
+process of the Task may read. The platform's egress proxy swaps them for the
+values in requests that leave the Task's node, so no value enters the Task's
+machine. Bootstrap takes `DEVBOX_EGRESS_CA` as the sign of a managed Task,
+writes it to `egressCaPath`, and gives the agent a CA bundle of the image's
+trusted CAs plus the proxy's. When the payload names bound secrets, an
+executor without the proxy's CA stops.
 
 Only the API refreshes a model account's sign-in. The payload,
-`model-accounts/runtime-read` and `egress/model` refresh a ChatGPT or xAI
+`model-accounts/runtime-read` and `/proxy/swaps` refresh a ChatGPT or xAI
 sign-in that expires within ten minutes before they answer it, and every Task,
 on managed capacity or on a Runner, holds `__devboxes-model-refresh__` in place
 of its refresh token. OpenCode refreshes within five minutes of expiry, so it
@@ -246,45 +218,50 @@ endpoint fails into those last five minutes, OpenCode sends the stand-in, the
 provider refuses it, and the model request fails, as it did when the Task
 refreshed itself. A System Session's Task holds stand-ins with no expiry
 (`expires` 0), which the executor hands OpenCode as the largest safe integer,
-so OpenCode never refreshes them; only `egress/system-model` reads and
-refreshes the system model's credential. A GitHub Copilot sign-in keeps its
+so OpenCode never refreshes them; only `/proxy/swaps` reads and refreshes the
+system model's credential. A GitHub Copilot sign-in keeps its
 token, which OpenCode sends as its bearer token and which doesn't expire.
 
-On managed capacity, the executor holds only the fixed stand-ins of
-`credentialStandIns` in `packages/protocol/src/egress.ts`: its Run token is
-`__devboxes-run-token__`, and the payload and
-`model-accounts/runtime-read` give each part of the model credential as
-`__devboxes-model-key__`, `__devboxes-model-access__` and
-`__devboxes-model-refresh__`, which no secret's stand-in can equal. The
-executor's proxy session sets the Run token as the Authorization header of
-requests to the devboxes API, in place of the executor's own, and leaves every
-other header as sent. It swaps the access token or key in headers of requests to
-the model's hosts. agent-vault doesn't store the model credential: it resolves
-it at each request from the egress proxy's hook, a Unix socket only uid 1003 may
-connect to, and the hook reads the model account's current credential from
-`egress/model`, so the API's refresh of the account applies to the next request
-and a restarted egress proxy keeps nothing stale. agent-vault logs a JSON
-`egress` line with the target and outcome of each CONNECT it tunnels, and the
-egress proxy reports each distinct target and outcome once to `egress/hosts`, which records
-the host for the Run's Project. When the API refuses the egress proxy's
-configuration for the rest of the Task, it stores the reason on the Task, and
-the Task ends with that reason before it starts, without a retry. When the
-devboxes API URL isn't HTTPS on port 443, the egress proxy exits, and the Task
-ends as a failure on devboxes' side.
+On managed capacity, the payload and `model-accounts/runtime-read` give the
+model credential's key or access token as its signed stand-in, and its refresh
+token as `__devboxes-model-refresh__`. The executor hands OpenCode the
+placeholders of `credentialPlaceholders` in `packages/protocol/src/egress.ts`,
+and OpenCode reads the credential from `model-accounts/runtime-read` at each
+request.
 
-A host-bound secret's variable holds the stand-in `__devboxes_<KEY>__`. In an
-HTTPS request to one of the secret's hosts, on 443 or on the port the host
-names, the proxy swaps the stand-in for the value in the parts of the request
-the secret names, and swaps the value back in the response. The header of
-`deploy/images/agent-vault.patch` states what the swap and the swap-back cover.
-The proxy splices every other HTTPS connection to port 443 or 80 through
-without decrypting it. Beyond those two ports it reaches only the `host:port`
-pairs in the egress proxy's `DEVBOX_SECRET_TARGETS`, and it refuses private upstream
-addresses, so the agent reaches only public addresses on ports 443 and 80, and
-a secret's host on its own port, through it. An
-unprotected secret reaches the Task as its value. On a self-hosted Runner, a
-Task receives every secret's real value: a host-bound secret's value, and a
-database's stored URL, with the read-only login when the Run may only read.
+Every name a managed Task looks up goes to the proxy's DNS, which asks
+`/internal/execution/proxy/dns` with the Task's node address as `source`. The
+API answers `proxy` for a name a swap is bound to, `resolve` for another name
+the Organization allows, and `refuse` for the rest, and records the name and
+that outcome for the Run's Project. For each HTTPS connection to a `proxy`
+name, the proxy asks `/internal/execution/proxy/swaps` for the host and port.
+The API answers the swaps of the one running managed Task on that node, its
+`executionTasks.nodeAddress`, each signed for the Task's current attempt:
+
+- each secret bound there;
+- the model credential on 443 to the model's hosts, the system model's for a
+  System Session's Task;
+- a Run token on 443 to the devboxes API's host.
+
+The proxy swaps exact matches only, in the parts each swap names, the frames a
+client sends on a WebSocket included, and swaps the values back out of the
+response. When the API refuses the payload for the rest of the Task, it stores
+the reason on the Task, and the Task ends with that reason before it starts,
+without a retry.
+
+The worker's policy lets the Task reach the proxy's address on every TCP port
+and its DNS on port 53, the allowed names on 443 by TLS name and on 80 by HTTP
+host, and a secret's host on the port it names. The proxy refuses private
+upstream addresses other than the devboxes API's. An unprotected secret
+reaches the Task as its value. On a self-hosted Runner, a Task receives every
+secret's real value: a host-bound secret's value, and a database's stored URL,
+with the read-only login when the Run may only read.
+
+`/internal/execution/tasks/<taskId>/objects/<kind>/<id>` streams a Task's
+objects with its Run token. A read covers the input files and workspaces of its
+Session, the handoff its Session starts from, its Run's Skill files and its
+Project's tool cache. An upload goes to an artifact or tool-cache entry the
+Task registered.
 
 A Claude subscription Run's Claude Code runs as uid 1002, which the agent can't
 read, signal or trace:
