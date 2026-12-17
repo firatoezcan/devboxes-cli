@@ -200,9 +200,10 @@ payload and the proxy's routes read that record, and the payload and
 `/proxy/swaps` refuse the Task with `SECRET_BINDING_CHANGED` when the Project's
 live secrets no longer bind exactly what it records. A managed Task holds no
 credential. Its Run token, its model credential, its host-bound secrets and its
-databases' passwords are stand-ins `__devboxes_<key>_<HMAC>__`, signed for the
-Task's attempt (`apps/firops-api/src/execution/stand-ins.ts`), which any
-process of the Task may read. The platform's egress proxy swaps them for the
+databases' passwords are stand-ins `__devboxes_<key>_<task id>.<HMAC>__`, which
+name the Task and are signed for its attempt and the key
+(`apps/firops-api/src/execution/stand-ins.ts`), and which any process of the
+Task may read. The platform's egress proxy swaps them for the
 values in requests that leave the Task's node, so no value enters the Task's
 machine. Bootstrap takes `DEVBOX_EGRESS_CA` as the sign of a managed Task,
 writes it to `egressCaPath`, and gives the agent a CA bundle of the image's
@@ -235,18 +236,24 @@ Every name a managed Task looks up goes to the proxy's DNS, which asks
 API answers `proxy` for a name a swap is bound to, `resolve` for another name
 the Organization allows, and `refuse` for the rest, and records the name and
 that outcome for the Run's Project. For each HTTPS connection to a `proxy`
-name, the proxy asks `/internal/execution/proxy/swaps` for the host and port.
-The API answers the swaps of the one running managed Task on that node, its
-`executionTasks.nodeAddress`, each signed for the Task's current attempt:
+name, the proxy asks `/internal/execution/proxy/swaps` for the host and port,
+with the stand-ins it finds in the request. The API answers only the stand-ins
+that are a running managed Task's own, for its current attempt, from that
+Task's `executionTasks.nodeAddress`, and only those bound there:
 
-- each secret bound there;
+- a secret bound there;
 - the model credential on 443 to the model's hosts, the system model's for a
   System Session's Task;
 - a Run token on 443 to the devboxes API's host.
 
+Once a stand-in proves its Task, the API also answers, to mask, every value of
+that Task bound there. A request without a stand-in gets no value and no mask;
+the API still finds its Task by its node address to refuse a host none of its
+credentials is bound to.
+
 The proxy swaps exact matches only, in the parts each swap names, the frames a
-client sends on a WebSocket included, and swaps the values back out of the
-response. When the API refuses the payload for the rest of the Task, it stores
+client sends on a WebSocket included, and swaps the masked values back out of
+the response. When the API refuses the payload for the rest of the Task, it stores
 the reason on the Task, and the Task ends with that reason before it starts,
 without a retry.
 
