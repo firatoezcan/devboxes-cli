@@ -159,7 +159,8 @@ boundaries, not compatibility guarantees for retired protocols.
   (`packages/database-proxy`) answers that host and trades the stand-in at
   `/api/internal/execution/proxy/login`, which
   `apps/firops-api/src/execution/proxy.ts` serves only to the proxy's
-  `DEVBOX_EGRESS_PROXY_CREDENTIAL`, for the address and login of that one
+  `DEVBOX_EGRESS_PROXY_CREDENTIAL` from a client IP in
+  `DEVBOX_MANAGED_TASK_SOURCE_CIDRS`, for the address and login of that one
   database. `packages/database-proxy/tests/fixtures/login.json` holds the
   route's answers, which the proxy's tests serve and the route's own test
   checks.
