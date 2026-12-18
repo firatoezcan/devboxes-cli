@@ -61,7 +61,8 @@ type. Pass an optional field with `--input`; `devboxes describe <operation>` lis
 every field and says what devboxes fills for one you leave out. When the operation
 refuses because it needs a field you left out, such as which Project or the hosts a
 secret may be sent to, the CLI asks you for that field and sends the operation again
-with what you typed before.
+with what you typed before. When it needs one of several fields, or an update names
+no field to change, the CLI first asks which to set.
 
 Scripts and agents pass the input as JSON instead, from a file with
 `--input @organization.json` or from stdin with `--input -`. Without a terminal or

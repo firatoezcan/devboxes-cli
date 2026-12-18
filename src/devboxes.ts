@@ -26,7 +26,7 @@ import {
   answered,
   chooseOrganization,
   promptCommandInput,
-  promptRefusedField,
+  promptRefusedFields,
   promptField,
   requireOrganization,
 } from "./prompt-input";
@@ -120,7 +120,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
   const invoke = program
     .command("invoke")
     .description(
-      "Run an application command, passing its input as JSON with --input. In a terminal, devboxes asks you one at a time for each required field that --input leaves out, and --input carries any optional field you want to set. devboxes describe <operationId> lists every field of the command, marks which are required, and says what devboxes fills for a field you leave out. When the command refuses because it needs a field devboxes can't fill, such as which Project or which hosts a secret may reach, devboxes asks you for it in a terminal and sends the command again with what you typed before. Outside a terminal, or with --json, a command whose input requires no field runs with {}. When the input names a Blueprint, as it does for commands that start or continue work such as sessions.dispatch, devboxes then also asks for that Blueprint's inputs, and for the issue if the Blueprint works on one.\n\nAn elevated write needs a recent sign-in: within the last 5 minutes for a change to access or credentials, and within the last hour for any other. If yours is older, the command refuses with SESSION_NOT_FRESH; sign in again with devboxes login.",
+      "Run an application command, passing its input as JSON with --input. In a terminal, devboxes asks you one at a time for each required field that --input leaves out, and --input carries any optional field you want to set. devboxes describe <operationId> lists every field of the command, marks which are required, and says what devboxes fills for a field you leave out. When the command refuses because it needs a field devboxes can't fill, such as which Project or which hosts a secret may reach, devboxes asks you for it in a terminal, or first which of several fields to set, and sends the command again with what you typed before. Outside a terminal, or with --json, a command whose input requires no field runs with {}. When the input names a Blueprint, as it does for commands that start or continue work such as sessions.dispatch, devboxes then also asks for that Blueprint's inputs, and for the issue if the Blueprint works on one.\n\nAn elevated write needs a recent sign-in: within the last 5 minutes for a change to access or credentials, and within the last hour for any other. If yours is older, the command refuses with SESSION_NOT_FRESH; sign in again with devboxes login.",
     )
     .argument("<operationId>", "The command's ID as devboxes commands lists it.")
     .option(
@@ -155,7 +155,8 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
               );
             return values;
           },
-          askRefusedField: (refused) => promptRefusedField(context, operationId, refused),
+          askRefusedFields: (refused, body) =>
+            promptRefusedFields(context, operationId, refused, body),
         },
         { command: operationId, input },
         async () => description,

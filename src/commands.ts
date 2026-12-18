@@ -27,7 +27,10 @@ export type CommandConnection = {
   askInputs?: (
     unresolved: Static<typeof askableInputsSchema>["inputs"],
   ) => Promise<Record<string, JsonValue>>;
-  askRefusedField?: (refused: RefusedField) => Promise<JsonValue | undefined>;
+  askRefusedFields?: (
+    refused: RefusedFields,
+    body: Record<string, JsonValue>,
+  ) => Promise<Record<string, JsonValue> | undefined>;
 };
 
 const scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
@@ -75,18 +78,21 @@ export const failureSchema = Type.Object({
 const errorSchema = Type.Object({ error: failureSchema });
 const refusedFieldSchema = Type.Object({
   field: Type.String(),
-  choices: Type.Optional(
-    Type.Array(
-      Type.Object({
-        value: Type.String(),
-        name: Type.String(),
-        description: Type.Optional(Type.String()),
-      }),
-      { minItems: 1 },
-    ),
+  choices: Type.Array(
+    Type.Object({
+      value: Type.String(),
+      name: Type.String(),
+      description: Type.Optional(Type.String()),
+    }),
+    { minItems: 1 },
   ),
 });
-export type RefusedField = Static<typeof refusedFieldSchema>;
+const refusedFieldSetSchema = Type.Object({
+  fields: Type.Array(Type.String(), { minItems: 1 }),
+  pick: Type.Union([Type.Literal("one"), Type.Literal("some")]),
+});
+const refusedFieldsSchema = Type.Union([refusedFieldSchema, refusedFieldSetSchema]);
+export type RefusedFields = Static<typeof refusedFieldsSchema>;
 const askableInputsSchema = Type.Object({
   inputs: Type.Array(
     Type.Object({
@@ -301,14 +307,16 @@ export const requestJson = async (
         body,
       );
     if (
-      connection.askRefusedField &&
-      Value.Check(refusedFieldSchema, error.error.details) &&
+      connection.askRefusedFields &&
+      Value.Check(refusedFieldsSchema, error.error.details) &&
       Value.Check(commandObjectInputSchema, body) &&
-      !(error.error.details.field in body)
+      ("field" in error.error.details
+        ? [error.error.details.field]
+        : error.error.details.fields
+      ).every((field) => !(field in body))
     ) {
-      const answer = await connection.askRefusedField(error.error.details);
-      if (answer !== undefined)
-        return requestJson(connection, path, { ...body, [error.error.details.field]: answer });
+      const answers = await connection.askRefusedFields(error.error.details, body);
+      if (answers !== undefined) return requestJson(connection, path, { ...body, ...answers });
     }
     if (
       (error.error.code === "BLUEPRINT_INPUT_MISSING" ||

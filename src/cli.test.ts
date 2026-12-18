@@ -9,7 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import Type from "typebox";
 import Value from "typebox/value";
 
-import { apiOrigin } from "./commands";
+import { apiOrigin, commandObjectInputSchema } from "./commands";
 
 const cliEntrypoint = join(import.meta.dir, "cli.ts");
 
@@ -726,6 +726,7 @@ describe("devboxes invoke in a terminal", () => {
     { id: "0198a0b0-0000-7000-8000-0000000000c2", name: "Website" },
   ];
   const uuid = { type: "string", pattern: "^[0-9a-f-]{36}$" };
+  const runners = [{ id: "0198a0b0-0000-7000-8000-0000000000d1", name: "Desk runner" }];
   const operation = (operationId: string, schema: JsonValue) => ({
     operationId,
     "x-devboxes": {
@@ -793,6 +794,42 @@ describe("devboxes invoke in a terminal", () => {
               },
               required: ["organizationId", "tool"],
             }),
+            operation("runners.list", {
+              type: "object",
+              properties: { organizationId: uuid },
+              required: ["organizationId"],
+            }),
+            operation("projects.configure", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                projectId: { type: "string", minLength: 1 },
+                name: { type: "string", minLength: 1, description: "The Project's name." },
+                runnerId: {
+                  type: ["string", "null"],
+                  pattern: "^[0-9a-f-]{36}$",
+                  description:
+                    "null to run the Project's work on managed machines, or the UUID of a registered Runner.",
+                },
+              },
+              required: ["organizationId", "projectId"],
+            }),
+            operation("chat.configure-policy", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                enabled: { type: "boolean", description: "Whether Chat answers." },
+                resources: {
+                  type: ["object", "null"],
+                  patternProperties: {
+                    "^[a-z][a-z0-9-]*$": { type: "string", enum: ["read", "write"] },
+                  },
+                  description:
+                    "The level Chat gets on each resource; null lets Chat use every operation.",
+                },
+              },
+              required: ["organizationId"],
+            }),
             operation("model-accounts.add", {
               type: "object",
               properties: {
@@ -846,16 +883,53 @@ describe("devboxes invoke in a terminal", () => {
               { status: 403 },
             )
           : Response.json({ organizations });
+      if (pathname === "/api/commands/runners/list") return Response.json({ runners });
+      if (
+        pathname === "/api/commands/projects/configure" &&
+        Value.Check(commandObjectInputSchema, body) &&
+        !("name" in body) &&
+        !("runnerId" in body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "PROJECT_UPDATE_EMPTY",
+              message: "Pass at least one of name and runnerId.",
+              details: { fields: ["name", "runnerId"], pick: "some" },
+            },
+          },
+          { status: 400 },
+        );
+      if (pathname === "/api/commands/projects/configure") return Response.json({ project: body });
+      if (
+        pathname === "/api/commands/chat/configure-policy" &&
+        Value.Check(commandObjectInputSchema, body) &&
+        !("enabled" in body) &&
+        !("resources" in body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "CHAT_POLICY_UPDATE_EMPTY",
+              message: "Pass at least one of enabled and resources.",
+              details: { fields: ["enabled", "resources"], pick: "some" },
+            },
+          },
+          { status: 400 },
+        );
+      if (pathname === "/api/commands/chat/configure-policy")
+        return Response.json({ policy: body });
       if (
         pathname === "/api/commands/alerts/connect" &&
-        !Value.Check(Type.Object({ clientSecret: Type.String() }), body)
+        (!Value.Check(Type.Object({ clientSecret: Type.String() }), body) ||
+          Value.Check(Type.Object({ tool: Type.Literal("alertmanager") }), body))
       )
         return Response.json(
           {
             error: {
               code: "ALERT_SOURCE_INVALID",
               message: "Sentry needs its integration's clientSecret, and Alertmanager takes none.",
-              details: { field: "clientSecret" },
+              details: { fields: ["clientSecret"], pick: "one" },
             },
           },
           { status: 400 },
@@ -1065,6 +1139,72 @@ describe("devboxes invoke in a terminal", () => {
     expect(requests.filter(({ path }) => path === "/api/commands/alerts/connect")).toEqual([
       { path: "/api/commands/alerts/connect", body: sent },
       { path: "/api/commands/alerts/connect", body: { ...sent, clientSecret: secret } },
+    ]);
+  });
+
+  it("writes a refusal that names a field the call already set, and asks nothing", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "alertmanager-with-secret.json");
+    await writeFile(input, JSON.stringify({ tool: "alertmanager", clientSecret: "unused" }));
+    const cli = await inTerminal(["invoke", "alerts.connect", "--input", `@${input}`], connection);
+
+    await cli.answer("Side project", "\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(1);
+    expect(cli.screen()).toContain("ALERT_SOURCE_INVALID");
+    expect(requests.filter(({ path }) => path === "/api/commands/alerts/connect")).toHaveLength(1);
+  });
+
+  it("asks which of an update's fields to set, then an ID field it picks with that field's picker, never sending null for a nullable one", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "project-unchanged.json");
+    await writeFile(input, JSON.stringify({ projectId: "project-1" }));
+    const cli = await inTerminal(
+      ["invoke", "projects.configure", "--input", `@${input}`],
+      connection,
+    );
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("Set which?", "\x1b[B \r");
+    await cli.answer("Desk runner", "\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    const sent = { organizationId: organizations[0]?.id, projectId: "project-1" };
+    expect(requests.filter(({ path }) => path === "/api/commands/projects/configure")).toEqual([
+      { path: "/api/commands/projects/configure", body: sent },
+      { path: "/api/commands/projects/configure", body: { ...sent, runnerId: runners[0]?.id } },
+    ]);
+  });
+
+  it("asks a nullable map an update's refusal names for its entries, and never sends null for it", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "policy-unchanged.json");
+    await writeFile(input, JSON.stringify({}));
+    const cli = await inTerminal(
+      ["invoke", "chat.configure-policy", "--input", `@${input}`],
+      connection,
+    );
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("Set which?", "\x1b[B \r");
+    await cli.answer("name of another entry", "sessions\r");
+    await cli.answer("resources.sessions", "\r");
+    await cli.answer("name of another entry", "\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    const sent = { organizationId: organizations[0]?.id };
+    expect(requests.filter(({ path }) => path === "/api/commands/chat/configure-policy")).toEqual([
+      { path: "/api/commands/chat/configure-policy", body: sent },
+      {
+        path: "/api/commands/chat/configure-policy",
+        body: { ...sent, resources: { sessions: "read" } },
+      },
     ]);
   });
 

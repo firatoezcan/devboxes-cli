@@ -10,7 +10,7 @@ import {
   CommandError,
   commandInputSchema,
   commandObjectInputSchema,
-  type RefusedField,
+  type RefusedFields,
   advertisedCommand,
   type Field,
   invokeCommand,
@@ -306,24 +306,62 @@ export const promptCommandInput = async (
   return promptObject(context, "", schema, value, value);
 };
 
-export const promptRefusedField = async (
+export const promptRefusedFields = async (
   context: PromptContext,
   operationId: string,
-  { field, choices }: RefusedField,
-): Promise<JsonValue | undefined> => {
-  const property = commandInputSchema(advertisedCommand(context.description, operationId))
-    ?.properties?.[field];
-  if (!property) return undefined;
-  if (!choices) return promptField(context, field, property, {});
-  return answered(
-    select({
-      message: question(field, property),
-      options: choices.map(({ value, name, description }) => ({
-        value,
-        label: name,
-        hint: description,
-      })),
-      output: process.stderr,
-    }),
-  );
+  refused: RefusedFields,
+  scope: Record<string, JsonValue>,
+): Promise<Record<string, JsonValue> | undefined> => {
+  const properties =
+    commandInputSchema(advertisedCommand(context.description, operationId))?.properties ?? {};
+  if ("field" in refused) {
+    const property = properties[refused.field];
+    if (!property) return undefined;
+    return {
+      [refused.field]: await answered(
+        select({
+          message: question(refused.field, property),
+          options: refused.choices.map(({ value, name, description }) => ({
+            value,
+            label: name,
+            hint: description,
+          })),
+          output: process.stderr,
+        }),
+      ),
+    };
+  }
+  const offered = refused.fields.flatMap((name) => {
+    const property = properties[name];
+    return property ? [{ name, property }] : [];
+  });
+  if (offered.length === 0) return undefined;
+  const options = offered.map(({ name, property }) => ({
+    value: name,
+    label: name,
+    hint: property.description,
+  }));
+  const [only] = offered;
+  const picked =
+    offered.length === 1 && only
+      ? [only.name]
+      : refused.pick === "one"
+        ? [await answered(select({ message: "Set which?", options, output: process.stderr }))]
+        : await answered(
+            multiselect({ message: "Set which?", options, required: true, output: process.stderr }),
+          );
+  const answers: Record<string, JsonValue> = {};
+  for (const { name, property } of offered) {
+    if (!picked.includes(name)) continue;
+    const kinds = types(property);
+    answers[name] = await promptField(
+      context,
+      name,
+      kinds.includes("null")
+        ? { ...property, type: kinds.filter((kind) => kind !== "null") }
+        : property,
+      scope,
+    );
+  }
+  return answers;
 };
