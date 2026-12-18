@@ -289,7 +289,13 @@ export const chooseOrganization = async (
       "ORGANIZATION_REQUIRED",
       "devboxes can't list your Organizations with a delegation token. Name the Organization with --organization <id>.",
     );
-  const allowed = (await listed()).filter((entry) => contract.roles.includes(entry.role));
+  const belongs = await listed();
+  if (belongs.length === 0)
+    throw new CommandError(
+      "ORGANIZATION_NOT_FOUND",
+      "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.",
+    );
+  const allowed = belongs.filter((entry) => contract.roles.includes(entry.role));
   if (allowed.length === 0)
     throw new CommandError(
       "ORGANIZATION_NOT_FOUND",

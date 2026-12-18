@@ -1529,6 +1529,25 @@ describe("devboxes runner add", () => {
     expect(await Bun.file(tokenFile).exists()).toBe(false);
   });
 
+  it("says that the person belongs to no Organization yet, and which commands create one or list the invitations sent to them", async () => {
+    const held = organizations.splice(0);
+    try {
+      const { env } = await runnerEnvironment();
+      const cli = await inTerminal(["runner", "add"], env);
+      const exitCode = await cli.exited();
+      cli.kill();
+
+      const said =
+        "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.";
+      expect({ exitCode, said: cli.screen().replace(/\s/g, "") }).toEqual({
+        exitCode: 1,
+        said: expect.stringContaining(said.replace(/\s/g, "")),
+      });
+    } finally {
+      organizations.push(...held);
+    }
+  });
+
   it("offers no Organization whose role runners.add's served roles leave out", async () => {
     registerRoles = ["owner"];
     try {
