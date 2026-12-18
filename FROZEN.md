@@ -90,10 +90,12 @@ boundaries, not compatibility guarantees for retired protocols.
 - `apps/firops-api/src/execution/callbacks.ts` owns Task callbacks. The hidden
   `runtime-*` routes in `apps/firops-api/src/routes/commands/model-accounts.ts` are
   Task callbacks for the Run's model account.
-  `execution/authority.ts` validates a managed Task's signed Run token, or a
-  Runner Task's relayed Runner credential, against the Task, Run, Organization,
-  and current actor authority, and a managed Task's token against the client IP
-  in `DEVBOX_MANAGED_TASK_SOURCE_CIDRS`.
+  `execution/task-credentials.ts` validates a managed Task's signed Run token, or a
+  Runner Task's relayed Runner credential, against the Task and Run, and a
+  managed Task's token against the TCP peer that ingress-nginx reports in
+  `X-Devboxes-Peer`, which must be in `DEVBOX_MANAGED_TASK_SOURCE_CIDRS`.
+  `execution/authority.ts` checks the Organization and the current actor's
+  authority, and ends a Run's credentials 24 hours after the Run started.
 - `apps/devboxes-cli/src/runner/listen.ts` owns the Runner's relay. It signs
   each executor's token, accepts only Task callbacks with it, and forwards them
   to the API with the Runner credential and the token's Task in
@@ -159,7 +161,7 @@ boundaries, not compatibility guarantees for retired protocols.
   (`packages/database-proxy`) answers that host and trades the stand-in at
   `/api/internal/execution/proxy/login`, which
   `apps/firops-api/src/execution/proxy.ts` serves only to the proxy's
-  `DEVBOX_EGRESS_PROXY_CREDENTIAL` from a client IP in
+  `DEVBOX_EGRESS_PROXY_CREDENTIAL` from a peer in
   `DEVBOX_MANAGED_TASK_SOURCE_CIDRS`, for the address and login of that one
   database. `packages/database-proxy/tests/fixtures/login.json` holds the
   route's answers, which the proxy's tests serve and the route's own test
