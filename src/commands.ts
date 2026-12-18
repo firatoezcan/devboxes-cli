@@ -27,7 +27,7 @@ export type CommandConnection = {
   askInputs?: (
     unresolved: Static<typeof askableInputsSchema>["inputs"],
   ) => Promise<Record<string, JsonValue>>;
-  choose?: (refused: FieldChoices) => Promise<string | undefined>;
+  askRefusedField?: (refused: RefusedField) => Promise<JsonValue | undefined>;
 };
 
 const scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
@@ -73,18 +73,20 @@ export const failureSchema = Type.Object({
   details: Type.Optional(JsonValueSchema),
 });
 const errorSchema = Type.Object({ error: failureSchema });
-const fieldChoicesSchema = Type.Object({
+const refusedFieldSchema = Type.Object({
   field: Type.String(),
-  choices: Type.Array(
-    Type.Object({
-      value: Type.String(),
-      name: Type.String(),
-      description: Type.Optional(Type.String()),
-    }),
-    { minItems: 1 },
+  choices: Type.Optional(
+    Type.Array(
+      Type.Object({
+        value: Type.String(),
+        name: Type.String(),
+        description: Type.Optional(Type.String()),
+      }),
+      { minItems: 1 },
+    ),
   ),
 });
-export type FieldChoices = Static<typeof fieldChoicesSchema>;
+export type RefusedField = Static<typeof refusedFieldSchema>;
 const askableInputsSchema = Type.Object({
   inputs: Type.Array(
     Type.Object({
@@ -299,14 +301,14 @@ export const requestJson = async (
         body,
       );
     if (
-      connection.choose &&
-      Value.Check(fieldChoicesSchema, error.error.details) &&
+      connection.askRefusedField &&
+      Value.Check(refusedFieldSchema, error.error.details) &&
       Value.Check(commandObjectInputSchema, body) &&
       !(error.error.details.field in body)
     ) {
-      const chosen = await connection.choose(error.error.details);
-      if (chosen !== undefined)
-        return requestJson(connection, path, { ...body, [error.error.details.field]: chosen });
+      const answer = await connection.askRefusedField(error.error.details);
+      if (answer !== undefined)
+        return requestJson(connection, path, { ...body, [error.error.details.field]: answer });
     }
     if (
       (error.error.code === "BLUEPRINT_INPUT_MISSING" ||

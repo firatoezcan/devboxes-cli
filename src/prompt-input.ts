@@ -10,7 +10,7 @@ import {
   CommandError,
   commandInputSchema,
   commandObjectInputSchema,
-  type FieldChoices,
+  type RefusedField,
   advertisedCommand,
   type Field,
   invokeCommand,
@@ -306,14 +306,15 @@ export const promptCommandInput = async (
   return promptObject(context, "", schema, value, value);
 };
 
-export const promptChoice = async (
+export const promptRefusedField = async (
   context: PromptContext,
   operationId: string,
-  { field, choices }: FieldChoices,
-) => {
+  { field, choices }: RefusedField,
+): Promise<JsonValue | undefined> => {
   const property = commandInputSchema(advertisedCommand(context.description, operationId))
     ?.properties?.[field];
   if (!property) return undefined;
+  if (!choices) return promptField(context, field, property, {});
   return answered(
     select({
       message: question(field, property),

@@ -779,6 +779,20 @@ describe("devboxes invoke in a terminal", () => {
               },
               required: ["organizationId", "title", "instruction"],
             }),
+            operation("alerts.connect", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                tool: { enum: ["sentry", "alertmanager"] },
+                clientSecret: {
+                  type: "string",
+                  minLength: 1,
+                  writeOnly: true,
+                  description: "The Client Secret of your Sentry integration.",
+                },
+              },
+              required: ["organizationId", "tool"],
+            }),
             operation("model-accounts.add", {
               type: "object",
               properties: {
@@ -832,6 +846,22 @@ describe("devboxes invoke in a terminal", () => {
               { status: 403 },
             )
           : Response.json({ organizations });
+      if (
+        pathname === "/api/commands/alerts/connect" &&
+        !Value.Check(Type.Object({ clientSecret: Type.String() }), body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "ALERT_SOURCE_INVALID",
+              message: "Sentry needs its integration's clientSecret, and Alertmanager takes none.",
+              details: { field: "clientSecret" },
+            },
+          },
+          { status: 400 },
+        );
+      if (pathname === "/api/commands/alerts/connect")
+        return Response.json({ sourceId: "source-1" });
       if (unknownFieldChosen && pathname === "/api/commands/sessions/dispatch")
         return Response.json(
           {
@@ -1014,6 +1044,27 @@ describe("devboxes invoke in a terminal", () => {
         path: "/api/commands/sessions/dispatch",
         body: { ...dispatched, projectId: projects[1]?.id, blueprint: "Weekly churn report" },
       },
+    ]);
+  });
+
+  it("asks in a terminal for a field a refusal names without choices, by the field's own schema, and sends the call again with what was answered before", async () => {
+    requests.length = 0;
+    const secret = "sentry-client-secret-0123456789";
+    const cli = await inTerminal(["invoke", "alerts.connect"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("tool", "\r");
+    await cli.answer("clientSecret: The Client Secret of your Sentry integration.", `${secret}\r`);
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(cli.screen()).not.toContain("Sentry needs its integration's clientSecret");
+    expect(cli.screen()).not.toContain(secret);
+    const sent = { organizationId: organizations[0]?.id, tool: "sentry" };
+    expect(requests.filter(({ path }) => path === "/api/commands/alerts/connect")).toEqual([
+      { path: "/api/commands/alerts/connect", body: sent },
+      { path: "/api/commands/alerts/connect", body: { ...sent, clientSecret: secret } },
     ]);
   });
 

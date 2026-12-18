@@ -59,8 +59,9 @@ one. A field such as `organizationId` offers a choice from the matching list
 operation, and secrets such as keys and tokens are asked without showing what you
 type. Pass an optional field with `--input`; `devboxes describe <operation>` lists
 every field and says what devboxes fills for one you leave out. When the operation
-refuses because devboxes needs a choice it can't make, such as which Project, the
-CLI asks you to choose and sends it again.
+refuses because it needs a field you left out, such as which Project or the hosts a
+secret may be sent to, the CLI asks you for that field and sends the operation again
+with what you typed before.
 
 Scripts and agents pass the input as JSON instead, from a file with
 `--input @organization.json` or from stdin with `--input -`. Without a terminal or
