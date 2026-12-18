@@ -262,12 +262,6 @@ describe("devboxes entrypoint", () => {
       "ORGANIZATION_REQUIRED",
     ],
     [
-      "a Runner name missing outside a terminal",
-      ["--json", "runner", "add", "--organization", "0198a0b0-0000-7000-8000-000000000001"],
-      { ...scoped, XDG_CONFIG_HOME: join(fixtureDirectory, "never-added") },
-      "NAME_REQUIRED",
-    ],
-    [
       "malformed command input",
       ["--json", "invoke", "organizations.create", "--input", `@${malformedInput}`],
       scoped,
@@ -290,12 +284,6 @@ describe("devboxes entrypoint", () => {
       ["--json", "connect", "openai", "--label", "OpenAI"],
       scoped,
       "ORGANIZATION_REQUIRED",
-    ],
-    [
-      "a model account name missing outside a terminal",
-      ["--json", "connect", "openai", "--organization", "0198a0b0-0000-7000-8000-000000000001"],
-      scoped,
-      "LABEL_REQUIRED",
     ],
     [
       "an unparseable API origin",
@@ -1002,6 +990,7 @@ describe("devboxes connect", () => {
   let manages = true;
   let completeAnswers: object[] = [];
   const starts: unknown[] = [];
+  let startedLabel: string | undefined;
   const completions: unknown[] = [];
   const accountWrites: { operation: string; body: unknown }[] = [];
   const operation = (operationId: string) => ({
@@ -1055,23 +1044,60 @@ describe("devboxes connect", () => {
       if (pathname === "/api/commands/model-accounts/providers") {
         const unavailable = manages ? null : managersOnly;
         return Response.json([
-          { id: "openai", name: "OpenAI", deviceFlow: true, apiKey: true, unavailable },
+          {
+            id: "openai",
+            name: "OpenAI",
+            deviceFlow: true,
+            apiKey: true,
+            signInName: "ChatGPT",
+            unavailable,
+          },
           {
             id: "claude-subscription",
             name: "Claude subscription",
             deviceFlow: true,
             apiKey: false,
+            signInName: "Claude",
             unavailable,
           },
-          { id: "anthropic", name: "Anthropic", deviceFlow: false, apiKey: true, unavailable },
-          { id: "xai", name: "xAI", deviceFlow: true, apiKey: true, unavailable: managersOnly },
-          { id: "local", name: "Local", deviceFlow: false, apiKey: false, unavailable },
-          { id: "handler", name: "Handler", deviceFlow: true, apiKey: false, unavailable },
+          {
+            id: "anthropic",
+            name: "Anthropic",
+            deviceFlow: false,
+            apiKey: true,
+            signInName: null,
+            unavailable,
+          },
+          {
+            id: "xai",
+            name: "xAI",
+            deviceFlow: true,
+            apiKey: true,
+            signInName: "Grok",
+            unavailable: managersOnly,
+          },
+          {
+            id: "local",
+            name: "Local",
+            deviceFlow: false,
+            apiKey: false,
+            signInName: null,
+            unavailable,
+          },
+          {
+            id: "handler",
+            name: "Handler",
+            deviceFlow: true,
+            apiKey: false,
+            signInName: "Handler",
+            unavailable,
+          },
         ]);
       }
       if (pathname === "/api/commands/model-accounts/connect-start") {
         const body = await request.json();
         starts.push(body);
+        startedLabel = body.label;
         return Response.json({
           attemptId: "attempt-1",
           userCode: ["openai", "handler"].includes(body.providerId) ? "ABCD-1234" : null,
@@ -1087,14 +1113,19 @@ describe("devboxes connect", () => {
       if (pathname === "/api/commands/model-accounts/connect-complete") {
         completions.push(await request.json());
         return Response.json(
-          completeAnswers.shift() ?? { status: "completed", accountId: "account-1" },
+          completeAnswers.shift() ?? {
+            status: "completed",
+            accountId: "account-1",
+            label: startedLabel ?? "Claude subscription 2",
+          },
         );
       }
-      accountWrites.push({ operation: pathname, body: await request.json() });
+      const written = await request.json();
+      accountWrites.push({ operation: pathname, body: written });
       return Response.json({
         id: "account-2",
         providerId: "anthropic",
-        label: "Anthropic",
+        label: written.label ?? "Anthropic 2",
         authType: "api",
         accountLabel: null,
         version: 1,
@@ -1197,6 +1228,17 @@ describe("devboxes connect", () => {
     expect(completions).toHaveLength(5);
   });
 
+  it("says the name of the account a sign-in reaches when the Organization already has that account", async () => {
+    reset();
+    completeAnswers = [{ status: "completed", accountId: "account-7", label: "ChatGPT" }];
+    const reached = await runCli(connectTo("openai"), connection);
+
+    expect([reached.exitCode, reached.stdout]).toEqual([
+      0,
+      "Connected ChatGPT as model account account-7.\n",
+    ]);
+  });
+
   it("says which app connect-start answers that the sign-in page names", async () => {
     reset();
     const openai = await runCli(connectTo("openai"), connection);
@@ -1297,7 +1339,7 @@ describe("devboxes connect", () => {
     expect(result.stderr).toStartWith("PROVIDER_REQUIRED");
   });
 
-  it("lets a person choose every provider's sign-in or API key, greys out what they can't connect, and masks the key", async () => {
+  it("lets a person choose every provider's sign-in, by the name of what it signs in to, or API key, greys out what they can't connect, and masks the key", async () => {
     reset();
     const cli = await inTerminal(connectTo(), connection);
 
@@ -1308,11 +1350,11 @@ describe("devboxes connect", () => {
 
     expect(exitCode).toBe(0);
     for (const option of [
-      "OpenAI (browser sign-in)",
+      "ChatGPT (browser sign-in)",
       "OpenAI API key",
-      "Claude subscription (browser sign-in)",
+      "Claude (browser sign-in)",
       "Anthropic API key",
-      "xAI (browser sign-in)",
+      "Grok (browser sign-in)",
       managersOnly,
     ])
       expect(cli.screen()).toContain(option);
@@ -1333,7 +1375,7 @@ describe("devboxes connect", () => {
     expect(await cli.opened()).toBe(false);
   });
 
-  it("asks for the Organization among those where the person may connect a model account, and for the model account's name, when they are missing", async () => {
+  it("asks for the Organization among those where the person may connect a model account, leaves the model account's name to devboxes, and says the name devboxes gave it", async () => {
     reset();
     const config = join(fixtureDirectory, "connect-session.json");
     await writeFile(
@@ -1344,20 +1386,19 @@ describe("devboxes connect", () => {
     const cli = await inTerminal(["--config", config, "connect", "anthropic"], {});
 
     await cli.answer("Acme", "\r");
-    await cli.answer("Name of the model account", " key\r");
     await cli.answer("Paste the Anthropic API key", `${key}\r`);
     const exitCode = await cli.exited();
     cli.kill();
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).not.toContain("Client workspace");
+    expect(cli.screen()).toContain("Connected Anthropic 2 as model account account-2.");
     expect(accountWrites).toEqual([
       {
         operation: "/api/commands/model-accounts/add",
         body: {
           organizationId,
           providerId: "anthropic",
-          label: "Anthropic key",
           auth: { type: "api", key },
         },
       },
@@ -1381,7 +1422,7 @@ describe("devboxes connect", () => {
     manages = false;
     const cli = await inTerminal(connectTo(), connection);
 
-    await cli.answer("xAI (browser sign-in)", "\r");
+    await cli.answer("Grok (browser sign-in)", "\r");
     const exitCode = await cli.exited();
     cli.kill();
 
@@ -1468,16 +1509,13 @@ describe("devboxes runner add", () => {
 
     expect(await cli.shows("Which Organization should run work on this Runner?")).toBe(true);
     await cli.answer("Side project", "\x1b[B\r");
-    await cli.answer("Name this Runner", "\r");
     await cli.answer("Start this Runner now?", "\x1b[C\r");
     const exitCode = await cli.exited();
     cli.kill();
 
     const token = (await Bun.file(tokenFile).text()).trim();
     expect(exitCode).toBe(0);
-    expect(registrations).toEqual([
-      { organizationId: organizations[2]?.id, name: hostname(), cost: null },
-    ]);
+    expect(registrations).toEqual([{ organizationId: organizations[2]?.id, name: hostname() }]);
     expect(token).toStartWith("devboxes_runner_1_");
     expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
     expect(cli.screen()).toContain(tokenFile);
@@ -1584,8 +1622,21 @@ describe("devboxes runner add", () => {
     });
     expect(again.exitCode).toBe(1);
     expect(JSON.parse(again.stderr)).toMatchObject({ error: { code: "RUNNER_ALREADY_ADDED" } });
-    expect(registrations).toEqual([
-      { organizationId: organizations[0]?.id, name: "Build server", cost: null },
+    expect(registrations).toEqual([{ organizationId: organizations[0]?.id, name: "Build server" }]);
+  });
+
+  it("names a Runner added outside a terminal without --name after the computer", async () => {
+    registrations.length = 0;
+    const { env } = await runnerEnvironment();
+
+    const added = await runCli(
+      ["--json", "runner", "add", "--organization", organizations[0]?.id ?? ""],
+      env,
+    );
+
+    expect([added.exitCode, registrations]).toEqual([
+      0,
+      [{ organizationId: organizations[0]?.id, name: hostname() }],
     ]);
   });
 

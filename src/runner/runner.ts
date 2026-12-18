@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
 
-import { confirm, password, text } from "@clack/prompts";
+import { confirm, password } from "@clack/prompts";
 import { platformConfigHome } from "@firops/connections/local/config";
 import { writeSecretFile } from "@firops/connections/local/secret-file";
 import { type Command, InvalidArgumentError } from "commander";
@@ -163,10 +163,7 @@ export const addRunnerCommands = (program: Command) => {
       "--organization <id>",
       "The Organization whose work the Runner will run. In a terminal, devboxes asks for it if you leave it out.",
     )
-    .option(
-      "--name <name>",
-      "A name for the Runner. In a terminal, devboxes asks for it if you leave it out.",
-    );
+    .option("--name <name>", "A name for the Runner. Leave it out to name it after this computer.");
   add.action(async () => {
     const options = add.optsWithGlobals<{
       api?: string;
@@ -178,11 +175,6 @@ export const addRunnerCommands = (program: Command) => {
     const tokenFile = savedTokenFile();
     const interactive = asksInTerminal(options.json);
     requireOrganization(interactive, options.organization);
-    if (!interactive && options.name === undefined)
-      throw new CommandError(
-        "NAME_REQUIRED",
-        "Name the Runner with --name <name>, or run the command in a terminal to enter one.",
-      );
     const connection = await loadCommandConnection(options);
     if (await Bun.file(tokenFile).exists()) {
       if (await keyWorks(connection.origin, (await Bun.file(tokenFile).text()).trim()))
@@ -201,16 +193,6 @@ export const addRunnerCommands = (program: Command) => {
       { question: "Which Organization should run work on this Runner?", deed: "add a Runner" },
       options.organization,
     );
-    const named =
-      options.name ??
-      (await answered(
-        text({
-          message: "Name this Runner",
-          initialValue: hostname(),
-          validate: (value) => (value?.trim() ? undefined : "Enter a name."),
-          output: process.stderr,
-        }),
-      ));
     const { runner: added, token } = parseResponse(
       registeredSchema,
       (
@@ -218,7 +200,7 @@ export const addRunnerCommands = (program: Command) => {
           connection,
           {
             command: "runners.add",
-            input: { organizationId: organization.id, name: named.trim(), cost: null },
+            input: { organizationId: organization.id, name: options.name?.trim() || hostname() },
           },
           async () => description,
         )
