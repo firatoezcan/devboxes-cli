@@ -1,5 +1,5 @@
 import { confirm, isCancel, multiline, multiselect, password, select, text } from "@clack/prompts";
-import { JsonValueSchema, type JsonValue } from "@devboxes/protocol/json";
+import type { JsonValue } from "@devboxes/protocol/json";
 import { describeErrors } from "@devboxes/protocol/validation-errors";
 import Type from "typebox";
 import Value from "typebox/value";
@@ -9,6 +9,8 @@ import {
   type CommandDescription,
   CommandError,
   commandInputSchema,
+  commandObjectInputSchema,
+  type FieldChoices,
   advertisedCommand,
   type Field,
   invokeCommand,
@@ -80,9 +82,7 @@ const listed = async (context: PromptContext, name: string, scope: Record<string
     if (error instanceof CommandError) return undefined;
     throw error;
   }
-  const items = Value.Check(Type.Record(Type.String(), JsonValueSchema), data)
-    ? data[plural]
-    : data;
+  const items = Value.Check(commandObjectInputSchema, data) ? data[plural] : data;
   return Value.Check(listedSchema, items) ? items : undefined;
 };
 
@@ -220,29 +220,10 @@ const promptObject = async (
   value: Record<string, JsonValue>,
   scope: Record<string, JsonValue>,
 ) => {
-  const properties = Object.entries(field.properties ?? {}).filter(([name]) => !(name in value));
   const required = new Set(field.required);
-  const at = (name: string) => (path ? `${path}.${name}` : name);
-  for (const [name, property] of properties) {
-    if (required.has(name)) value[name] = await promptField(context, at(name), property, scope);
-  }
-  const optional = properties.filter(([name]) => !required.has(name));
-  if (optional.length === 0) return value;
-  const chosen = await answered(
-    multiselect({
-      message: `Also set${path ? ` in ${path}` : ""} (space chooses, enter continues)`,
-      options: optional.map(([name, property]) => ({
-        value: name,
-        label: name,
-        hint: summary(property),
-      })),
-      required: false,
-      output: process.stderr,
-    }),
-  );
-  for (const [name, property] of optional) {
-    if (chosen.includes(name)) value[name] = await promptField(context, at(name), property, scope);
-  }
+  for (const [name, property] of Object.entries(field.properties ?? {}))
+    if (required.has(name) && !(name in value))
+      value[name] = await promptField(context, path ? `${path}.${name}` : name, property, scope);
   return value;
 };
 
@@ -310,13 +291,38 @@ export const chooseOrganization = async (
   );
 };
 
-export const promptCommandInput = async (context: PromptContext, operationId: string) => {
-  const operation = advertisedCommand(context.description, operationId);
-  const schema = commandInputSchema(operation);
-  if (schema === undefined) return {};
+export const promptCommandInput = async (
+  context: PromptContext,
+  operationId: string,
+  given: JsonValue,
+) => {
+  const schema = commandInputSchema(advertisedCommand(context.description, operationId));
+  if (schema === undefined || !Value.Check(commandObjectInputSchema, given)) return given;
   if (types(schema)[0] !== "object" || !schema.properties)
-    return promptField(context, operationId, schema, {});
-  const value: Record<string, JsonValue> = {};
-  if (context.connection.organizationId) value.organizationId = context.connection.organizationId;
+    return Object.keys(given).length > 0 ? given : promptField(context, operationId, schema, {});
+  const value = { ...given };
+  if (context.connection.organizationId && value.organizationId === undefined)
+    value.organizationId = context.connection.organizationId;
   return promptObject(context, "", schema, value, value);
+};
+
+export const promptChoice = async (
+  context: PromptContext,
+  operationId: string,
+  { field, choices }: FieldChoices,
+) => {
+  const property = commandInputSchema(advertisedCommand(context.description, operationId))
+    ?.properties?.[field];
+  if (!property) return undefined;
+  return answered(
+    select({
+      message: question(field, property),
+      options: choices.map(({ value, name, description }) => ({
+        value,
+        label: name,
+        hint: description,
+      })),
+      output: process.stderr,
+    }),
+  );
 };

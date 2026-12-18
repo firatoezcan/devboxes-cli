@@ -27,6 +27,7 @@ export type CommandConnection = {
   askInputs?: (
     unresolved: Static<typeof askableInputsSchema>["inputs"],
   ) => Promise<Record<string, JsonValue>>;
+  choose?: (refused: FieldChoices) => Promise<string | undefined>;
 };
 
 const scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
@@ -64,7 +65,7 @@ export const commandInputSchema = (operation: CatalogCommand): Field | undefined
   return operation.requestBody.content["application/json"].schema;
 };
 
-const commandObjectInputSchema = Type.Record(Type.String(), JsonValueSchema);
+export const commandObjectInputSchema = Type.Record(Type.String(), JsonValueSchema);
 
 export const failureSchema = Type.Object({
   code: Type.String(),
@@ -72,6 +73,18 @@ export const failureSchema = Type.Object({
   details: Type.Optional(JsonValueSchema),
 });
 const errorSchema = Type.Object({ error: failureSchema });
+const fieldChoicesSchema = Type.Object({
+  field: Type.String(),
+  choices: Type.Array(
+    Type.Object({
+      value: Type.String(),
+      name: Type.String(),
+      description: Type.Optional(Type.String()),
+    }),
+    { minItems: 1 },
+  ),
+});
+export type FieldChoices = Static<typeof fieldChoicesSchema>;
 const askableInputsSchema = Type.Object({
   inputs: Type.Array(
     Type.Object({
@@ -285,6 +298,16 @@ export const requestJson = async (
         path,
         body,
       );
+    if (
+      connection.choose &&
+      Value.Check(fieldChoicesSchema, error.error.details) &&
+      Value.Check(commandObjectInputSchema, body) &&
+      !(error.error.details.field in body)
+    ) {
+      const chosen = await connection.choose(error.error.details);
+      if (chosen !== undefined)
+        return requestJson(connection, path, { ...body, [error.error.details.field]: chosen });
+    }
     if (
       (error.error.code === "BLUEPRINT_INPUT_MISSING" ||
         error.error.code === "BLUEPRINT_INPUT_TYPE") &&

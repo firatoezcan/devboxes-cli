@@ -737,8 +737,11 @@ describe("devboxes invoke in a terminal", () => {
     requestBody: { content: { "application/json": { schema } } },
   });
   const requests: { path: string; body: unknown }[] = [];
-  let projectsRefused = false;
+  let organizationsRefused = false;
+  let projectChosen = false;
+  let unknownFieldChosen = false;
   let issueRequired = false;
+  let blueprintChosen = false;
   const api = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -760,7 +763,11 @@ describe("devboxes invoke in a terminal", () => {
               type: "object",
               properties: {
                 organizationId: uuid,
-                projectId: uuid,
+                projectId: {
+                  ...uuid,
+                  description:
+                    "The Project to start the work in. When it's left out, devboxes starts it in the only Project the caller can start work in, and otherwise refuses with PROJECT_REQUIRED, which lists the Projects.",
+                },
                 title: { type: "string", minLength: 1, maxLength: 300 },
                 instruction: { type: "string", minLength: 1, maxLength: 100000 },
                 blueprint: {
@@ -770,7 +777,7 @@ describe("devboxes invoke in a terminal", () => {
                 },
                 awaitWorkspaceImage: { type: "boolean" },
               },
-              required: ["organizationId", "projectId", "title", "instruction"],
+              required: ["organizationId", "title", "instruction"],
             }),
             operation("model-accounts.add", {
               type: "object",
@@ -813,14 +820,51 @@ describe("devboxes invoke in a terminal", () => {
         );
       const body = await request.json();
       requests.push({ path: pathname, body });
-      if (pathname === "/api/commands/organizations/list") return Response.json({ organizations });
-      if (pathname === "/api/commands/projects/list")
-        return projectsRefused
+      if (pathname === "/api/commands/organizations/list")
+        return organizationsRefused
           ? Response.json(
-              { error: { code: "FORBIDDEN", message: "Only members can list Projects." } },
+              {
+                error: {
+                  code: "DELEGATION_CAPABILITY_FORBIDDEN",
+                  message: "This delegation can't call organizations.list.",
+                },
+              },
               { status: 403 },
             )
-          : Response.json(projects);
+          : Response.json({ organizations });
+      if (unknownFieldChosen && pathname === "/api/commands/sessions/dispatch")
+        return Response.json(
+          {
+            error: {
+              code: "BLUEPRINT_CHOICE_REQUIRED",
+              message: 'Project "Website" has several Blueprints.',
+              details: {
+                field: "lane",
+                choices: [{ value: "Fix a bug", name: "Fix a bug" }],
+              },
+            },
+          },
+          { status: 409 },
+        );
+      if (
+        projectChosen &&
+        pathname === "/api/commands/sessions/dispatch" &&
+        !Value.Check(Type.Object({ projectId: Type.String() }), body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "PROJECT_REQUIRED",
+              message:
+                "Nothing started: name the Project to start the work in, one of Operations, Website.",
+              details: {
+                field: "projectId",
+                choices: projects.map(({ id, name }) => ({ value: id, name })),
+              },
+            },
+          },
+          { status: 422 },
+        );
       if (
         issueRequired &&
         pathname === "/api/commands/sessions/dispatch" &&
@@ -851,44 +895,178 @@ describe("devboxes invoke in a terminal", () => {
           },
           { status: 409 },
         );
+      if (
+        blueprintChosen &&
+        pathname === "/api/commands/sessions/dispatch" &&
+        !Value.Check(Type.Object({ blueprint: Type.String() }), body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "BLUEPRINT_CHOICE_REQUIRED",
+              message:
+                'Project "Website" has several Blueprints. Choose the one that fits the work and pass its name as `blueprint`.\n- "Fix a bug": Fixes a reported bug.\n- "Weekly churn report": Writes the churn report.',
+              details: {
+                field: "blueprint",
+                choices: [
+                  { value: "Fix a bug", name: "Fix a bug", description: "Fixes a reported bug." },
+                  {
+                    value: "Weekly churn report",
+                    name: "Weekly churn report",
+                    description: "Writes the churn report.",
+                  },
+                ],
+              },
+            },
+          },
+          { status: 409 },
+        );
       return Response.json({ sessionId: "session-1" });
     },
   });
   afterAll(() => api.stop(true));
   const connection = { DEVBOXES_API_URL: api.url.origin, DEVBOXES_TOKEN: "person" };
 
-  it("asks for the input field by field, with pickers for listed IDs, and offers the optional fields", async () => {
+  it("asks for the required fields one by one, with pickers for listed IDs, and for no optional field", async () => {
     requests.length = 0;
     const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
 
     await cli.answer("Side project", "\r");
-    await cli.answer("Website", "\x1b[B\r");
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    await cli.answer("Also set", " \r");
-    await cli.answer(
-      "blueprint: Name of the Blueprint that runs the work.",
-      "Weekly churn report\r",
-    );
     const exitCode = await cli.exited();
     cli.kill();
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain('"sessionId": "session-1"');
+    expect(cli.screen()).not.toContain("blueprint");
     expect(requests).toEqual([
       { path: "/api/commands/organizations/list", body: {} },
-      { path: "/api/commands/projects/list", body: { organizationId: organizations[0]?.id } },
       {
         path: "/api/commands/sessions/dispatch",
         body: {
           organizationId: organizations[0]?.id,
-          projectId: projects[1]?.id,
           title: "Churn report",
           instruction: "Write this week's churn report.",
-          blueprint: "Weekly churn report",
         },
       },
     ]);
+  });
+
+  it("takes the fields --input sets, optional ones included, and asks in a terminal only for the required ones it leaves out", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "dispatch-blueprint.json");
+    await writeFile(input, JSON.stringify({ blueprint: "Weekly churn report" }));
+    const cli = await inTerminal(
+      ["invoke", "sessions.dispatch", "--input", `@${input}`],
+      connection,
+    );
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(requests.at(-1)).toEqual({
+      path: "/api/commands/sessions/dispatch",
+      body: {
+        blueprint: "Weekly churn report",
+        organizationId: organizations[0]?.id,
+        title: "Churn report",
+        instruction: "Write this week's churn report.",
+      },
+    });
+  });
+
+  it("asks in a terminal for the field each refusal lists choices for, by the field's description and without the refusal's text, and sends the call again with each one chosen", async () => {
+    requests.length = 0;
+    projectChosen = true;
+    blueprintChosen = true;
+    const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    await cli.answer("projectId: The Project to start the work in.", "\x1b[B\r");
+    await cli.answer("blueprint: Name of the Blueprint that runs the work.", "\x1b[B\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+    projectChosen = false;
+    blueprintChosen = false;
+
+    expect(exitCode).toBe(0);
+    expect(cli.screen()).not.toContain("Nothing started");
+    expect(cli.screen()).not.toContain("has several Blueprints");
+    const dispatched = {
+      organizationId: organizations[0]?.id,
+      title: "Churn report",
+      instruction: "Write this week's churn report.",
+    };
+    expect(requests.filter(({ path }) => path === "/api/commands/sessions/dispatch")).toEqual([
+      { path: "/api/commands/sessions/dispatch", body: dispatched },
+      {
+        path: "/api/commands/sessions/dispatch",
+        body: { ...dispatched, projectId: projects[1]?.id },
+      },
+      {
+        path: "/api/commands/sessions/dispatch",
+        body: { ...dispatched, projectId: projects[1]?.id, blueprint: "Weekly churn report" },
+      },
+    ]);
+  });
+
+  it("asks nothing for a field a refusal lists choices for that the command doesn't take, and writes the refusal", async () => {
+    requests.length = 0;
+    unknownFieldChosen = true;
+    const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+    unknownFieldChosen = false;
+
+    expect(exitCode).toBe(1);
+    expect(cli.screen()).toContain("BLUEPRINT_CHOICE_REQUIRED");
+    expect(requests.filter(({ path }) => path === "/api/commands/sessions/dispatch")).toHaveLength(
+      1,
+    );
+  });
+
+  it("writes a refusal with choices, and asks nothing, outside a terminal", async () => {
+    requests.length = 0;
+    blueprintChosen = true;
+    const input = join(fixtureDirectory, "dispatch-unchosen.json");
+    await writeFile(
+      input,
+      JSON.stringify({
+        organizationId: organizations[0]?.id,
+        projectId: projects[0]?.id,
+        title: "Churn report",
+        instruction: "Write this week's churn report.",
+      }),
+    );
+    const result = await runCli(
+      ["--json", "invoke", "sessions.dispatch", "--input", `@${input}`],
+      connection,
+    );
+    blueprintChosen = false;
+
+    expect([result.exitCode, JSON.parse(result.stderr)]).toEqual([
+      1,
+      expect.objectContaining({
+        error: expect.objectContaining({
+          code: "BLUEPRINT_CHOICE_REQUIRED",
+          details: expect.objectContaining({ field: "blueprint" }),
+        }),
+      }),
+    ]);
+    expect(requests.filter(({ path }) => path === "/api/commands/sessions/dispatch")).toHaveLength(
+      1,
+    );
   });
 
   it("asks in one pass for the issue and every Blueprint input that the dispatch answers is missing, and sends the dispatch again with them", async () => {
@@ -897,10 +1075,8 @@ describe("devboxes invoke in a terminal", () => {
     const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
 
     await cli.answer("Side project", "\r");
-    await cli.answer("Website", "\r");
     await cli.answer("title", "Reproduce the crash\r");
     await cli.answer("instruction", "Reproduce the crash on an empty timezone.\r\r");
-    await cli.answer("Also set", "\r");
     await cli.answer("issue: The issue to work on, such as ENG-224 or 123.", "58\r");
     await cli.answer("inputs.dryRun", "\r");
     const exitCode = await cli.exited();
@@ -911,7 +1087,6 @@ describe("devboxes invoke in a terminal", () => {
     expect(cli.screen()).toContain('"sessionId": "session-1"');
     const dispatched = {
       organizationId: organizations[0]?.id,
-      projectId: projects[0]?.id,
       title: "Reproduce the crash",
       instruction: "Reproduce the crash on an empty timezone.",
     };
@@ -926,24 +1101,21 @@ describe("devboxes invoke in a terminal", () => {
 
   it("asks for an ID by typing when its list refuses", async () => {
     requests.length = 0;
-    projectsRefused = true;
+    organizationsRefused = true;
     const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
 
-    await cli.answer("Side project", "\r");
-    await cli.answer("projectId", `${projects[0]?.id}\r`);
+    await cli.answer("organizationId", `${organizations[1]?.id}\r`);
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    await cli.answer("Also set", "\r");
     const exitCode = await cli.exited();
     cli.kill();
-    projectsRefused = false;
+    organizationsRefused = false;
 
     expect(exitCode).toBe(0);
     expect(requests.at(-1)).toEqual({
       path: "/api/commands/sessions/dispatch",
       body: {
-        organizationId: organizations[0]?.id,
-        projectId: projects[0]?.id,
+        organizationId: organizations[1]?.id,
         title: "Churn report",
         instruction: "Write this week's churn report.",
       },

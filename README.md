@@ -54,10 +54,13 @@ devboxes describe organizations.create
 devboxes invoke organizations.create
 ```
 
-In a terminal, `devboxes invoke` asks for the operation's input field by field.
-A field such as `organizationId` or `projectId` offers a choice from the matching
-list operation, secrets such as keys and tokens are asked without showing what you
-type, and the optional fields come last, chosen from a list.
+In a terminal, `devboxes invoke` asks for the operation's required fields one by
+one. A field such as `organizationId` offers a choice from the matching list
+operation, and secrets such as keys and tokens are asked without showing what you
+type. Pass an optional field with `--input`; `devboxes describe <operation>` lists
+every field and says what devboxes fills for one you leave out. When the operation
+refuses because devboxes needs a choice it can't make, such as which Project, the
+CLI asks you to choose and sends it again.
 
 Scripts and agents pass the input as JSON instead, from a file with
 `--input @organization.json` or from stdin with `--input -`. Without a terminal or
