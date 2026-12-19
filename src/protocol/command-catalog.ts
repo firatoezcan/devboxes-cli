@@ -12,6 +12,8 @@ export const commandDocumentSchema = Type.Object({
 
 export const organizationRoles = ["owner", "admin", "member", "reviewer", "viewer"] as const;
 
+export const invitedRole: (typeof organizationRoles)[number] = "member";
+
 export const credentialRoles: readonly (typeof organizationRoles)[number][] = ["owner", "admin"];
 
 export const grantableRoles = (

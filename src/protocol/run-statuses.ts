@@ -55,6 +55,7 @@ export const runReviewLine = (
       }
     | null
     | undefined,
+  needs = "you",
 ): string | null => {
   if (!review) return null;
   const why = reviewReasonText(review.handoffReason);
@@ -81,9 +82,9 @@ export const runReviewLine = (
     case "ready":
       return "Checks passed";
     case "held":
-      return why ?? "Checks passed, and merging is held";
+      return why ?? "Checks passed. devboxes won't merge the pull request.";
     case "stuck":
-      return why ?? "devboxes stopped and needs you.";
+      return why ?? `devboxes stopped and needs ${needs}.`;
     case "merged":
       return "Merged";
     case "closed":
@@ -91,7 +92,7 @@ export const runReviewLine = (
     case "passed":
       return why ?? "Checks passed";
     case "handed_off":
-      return why ?? "devboxes stopped and needs you.";
+      return why ?? `devboxes stopped and needs ${needs}.`;
   }
 };
 

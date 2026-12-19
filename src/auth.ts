@@ -94,9 +94,6 @@ const signOut = async (origin: string, token: string) => {
   }
 };
 
-const signOutFailure = ({ status }: { status: number | null }) =>
-  status === null ? "got no answer" : `returned HTTP ${status}`;
-
 const sessionOf = (token: string) => decodeURIComponent(token).split(".")[0];
 
 const replaceSession = async (context: AccountContext, token: string | undefined) => {
@@ -107,7 +104,7 @@ const replaceSession = async (context: AccountContext, token: string | undefined
   if (!replaced || (token && sessionOf(replaced) === sessionOf(token))) return;
   const failed = await signOut(apiOrigin(context.config.apiBaseUrl), replaced);
   if (failed)
-    context.warning = `The earlier sign-in on this computer is still signed in, since signing it out ${signOutFailure(failed)}. End it with account.sign-out-device; account.devices lists it.`;
+    context.warning = `devboxes couldn't end the earlier sign-in on this computer. ${failed.status === null ? "The server didn't answer." : `The server answered with HTTP ${failed.status}.`} Find its id with account.devices, then end it with account.sign-out-device.`;
 };
 
 type SignInAnswer =
@@ -607,18 +604,14 @@ export const addAuthenticationCommands = (program: Command) => {
     if (failed)
       throw new CommandError(
         "SIGN_OUT_FAILED",
-        `Sign-out ${signOutFailure(failed)}. The saved credential was retained.`,
+        failed.status === null
+          ? "devboxes couldn't sign you out, because the server didn't answer. You're still signed in on this computer. Run devboxes logout again."
+          : "devboxes couldn't sign you out. You're still signed in on this computer. Run devboxes logout again.",
         { status: failed.status ?? undefined },
       );
     delete context.config.cookieJar;
     delete context.config.sessionToken;
     await writeConfig(context);
-    await writeOutput(
-      `${
-        options.json
-          ? JSON.stringify({ signedOut: true })
-          : "Signed out. The session has been revoked."
-      }\n`,
-    );
+    await writeOutput(`${options.json ? JSON.stringify({ signedOut: true }) : "Signed out."}\n`);
   });
 };

@@ -54,7 +54,6 @@ export const executorEnvironment = (task: {
   id: string;
   apiBaseUrl: string;
   traceparent: string;
-  egressDir?: string;
 }) => ({
   HOME: containerHome,
   WORKSPACE: containerWorkspace,
@@ -70,5 +69,4 @@ export const executorEnvironment = (task: {
     ]),
   ),
   TRACEPARENT: task.traceparent,
-  ...(task.egressDir && { DEVBOX_EGRESS_DIR: task.egressDir }),
 });

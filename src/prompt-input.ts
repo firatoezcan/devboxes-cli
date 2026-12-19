@@ -1,5 +1,5 @@
 import { confirm, isCancel, multiline, multiselect, password, select, text } from "@clack/prompts";
-import { JsonValueSchema, type JsonValue } from "./protocol/json";
+import type { JsonValue } from "./protocol/json";
 import { describeErrors } from "./values/validation-errors";
 import Type from "typebox";
 import Value from "typebox/value";
@@ -9,6 +9,8 @@ import {
   type CommandDescription,
   CommandError,
   commandInputSchema,
+  commandObjectInputSchema,
+  type RefusedFields,
   advertisedCommand,
   type Field,
   invokeCommand,
@@ -80,9 +82,7 @@ const listed = async (context: PromptContext, name: string, scope: Record<string
     if (error instanceof CommandError) return undefined;
     throw error;
   }
-  const items = Value.Check(Type.Record(Type.String(), JsonValueSchema), data)
-    ? data[plural]
-    : data;
+  const items = Value.Check(commandObjectInputSchema, data) ? data[plural] : data;
   return Value.Check(listedSchema, items) ? items : undefined;
 };
 
@@ -220,29 +220,10 @@ const promptObject = async (
   value: Record<string, JsonValue>,
   scope: Record<string, JsonValue>,
 ) => {
-  const properties = Object.entries(field.properties ?? {}).filter(([name]) => !(name in value));
   const required = new Set(field.required);
-  const at = (name: string) => (path ? `${path}.${name}` : name);
-  for (const [name, property] of properties) {
-    if (required.has(name)) value[name] = await promptField(context, at(name), property, scope);
-  }
-  const optional = properties.filter(([name]) => !required.has(name));
-  if (optional.length === 0) return value;
-  const chosen = await answered(
-    multiselect({
-      message: `Also set${path ? ` in ${path}` : ""} (space chooses, enter continues)`,
-      options: optional.map(([name, property]) => ({
-        value: name,
-        label: name,
-        hint: summary(property),
-      })),
-      required: false,
-      output: process.stderr,
-    }),
-  );
-  for (const [name, property] of optional) {
-    if (chosen.includes(name)) value[name] = await promptField(context, at(name), property, scope);
-  }
+  for (const [name, property] of Object.entries(field.properties ?? {}))
+    if (required.has(name) && !(name in value))
+      value[name] = await promptField(context, path ? `${path}.${name}` : name, property, scope);
   return value;
 };
 
@@ -289,7 +270,13 @@ export const chooseOrganization = async (
       "ORGANIZATION_REQUIRED",
       "devboxes can't list your Organizations with a delegation token. Name the Organization with --organization <id>.",
     );
-  const allowed = (await listed()).filter((entry) => contract.roles.includes(entry.role));
+  const belongs = await listed();
+  if (belongs.length === 0)
+    throw new CommandError(
+      "ORGANIZATION_NOT_FOUND",
+      "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.",
+    );
+  const allowed = belongs.filter((entry) => contract.roles.includes(entry.role));
   if (allowed.length === 0)
     throw new CommandError(
       "ORGANIZATION_NOT_FOUND",
@@ -304,13 +291,77 @@ export const chooseOrganization = async (
   );
 };
 
-export const promptCommandInput = async (context: PromptContext, operationId: string) => {
-  const operation = advertisedCommand(context.description, operationId);
-  const schema = commandInputSchema(operation);
-  if (schema === undefined) return {};
+export const promptCommandInput = async (
+  context: PromptContext,
+  operationId: string,
+  given: JsonValue,
+) => {
+  const schema = commandInputSchema(advertisedCommand(context.description, operationId));
+  if (schema === undefined || !Value.Check(commandObjectInputSchema, given)) return given;
   if (types(schema)[0] !== "object" || !schema.properties)
-    return promptField(context, operationId, schema, {});
-  const value: Record<string, JsonValue> = {};
-  if (context.connection.organizationId) value.organizationId = context.connection.organizationId;
+    return Object.keys(given).length > 0 ? given : promptField(context, operationId, schema, {});
+  const value = { ...given };
+  if (context.connection.organizationId && value.organizationId === undefined)
+    value.organizationId = context.connection.organizationId;
   return promptObject(context, "", schema, value, value);
+};
+
+export const promptRefusedFields = async (
+  context: PromptContext,
+  operationId: string,
+  refused: RefusedFields,
+  scope: Record<string, JsonValue>,
+): Promise<Record<string, JsonValue> | undefined> => {
+  const properties =
+    commandInputSchema(advertisedCommand(context.description, operationId))?.properties ?? {};
+  if ("field" in refused) {
+    const property = properties[refused.field];
+    if (!property) return undefined;
+    return {
+      [refused.field]: await answered(
+        select({
+          message: question(refused.field, property),
+          options: refused.choices.map(({ value, name, description }) => ({
+            value,
+            label: name,
+            hint: description,
+          })),
+          output: process.stderr,
+        }),
+      ),
+    };
+  }
+  const offered = refused.fields.flatMap((name) => {
+    const property = properties[name];
+    return property ? [{ name, property }] : [];
+  });
+  if (offered.length === 0) return undefined;
+  const options = offered.map(({ name, property }) => ({
+    value: name,
+    label: name,
+    hint: property.description,
+  }));
+  const [only] = offered;
+  const picked =
+    offered.length === 1 && only
+      ? [only.name]
+      : refused.pick === "one"
+        ? [await answered(select({ message: "Set which?", options, output: process.stderr }))]
+        : await answered(
+            multiselect({ message: "Set which?", options, required: true, output: process.stderr }),
+          );
+  const answers: Record<string, JsonValue> = {};
+  for (const { name, property } of offered) {
+    if (!picked.includes(name)) continue;
+    const kinds = types(property);
+    answers[name] = await promptField(
+      context,
+      name,
+      kinds.includes("null")
+        ? { ...property, type: kinds.filter((kind) => kind !== "null") }
+        : property,
+      scope,
+    );
+  }
+  return answers;
 };

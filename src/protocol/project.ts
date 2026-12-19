@@ -1,6 +1,6 @@
 export const managedRegions = ["eu"] as const;
 
-export const managedRegionNames = { eu: "the EU" } as const satisfies Record<
+export const managedRegionNames = { eu: "EU" } as const satisfies Record<
   (typeof managedRegions)[number],
   string
 >;

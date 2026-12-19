@@ -27,6 +27,10 @@ export type CommandConnection = {
   askInputs?: (
     unresolved: Static<typeof askableInputsSchema>["inputs"],
   ) => Promise<Record<string, JsonValue>>;
+  askRefusedFields?: (
+    refused: RefusedFields,
+    body: Record<string, JsonValue>,
+  ) => Promise<Record<string, JsonValue> | undefined>;
 };
 
 const scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
@@ -64,7 +68,7 @@ export const commandInputSchema = (operation: CatalogCommand): Field | undefined
   return operation.requestBody.content["application/json"].schema;
 };
 
-const commandObjectInputSchema = Type.Record(Type.String(), JsonValueSchema);
+export const commandObjectInputSchema = Type.Record(Type.String(), JsonValueSchema);
 
 export const failureSchema = Type.Object({
   code: Type.String(),
@@ -72,6 +76,23 @@ export const failureSchema = Type.Object({
   details: Type.Optional(JsonValueSchema),
 });
 const errorSchema = Type.Object({ error: failureSchema });
+const refusedFieldSchema = Type.Object({
+  field: Type.String(),
+  choices: Type.Array(
+    Type.Object({
+      value: Type.String(),
+      name: Type.String(),
+      description: Type.Optional(Type.String()),
+    }),
+    { minItems: 1 },
+  ),
+});
+const refusedFieldSetSchema = Type.Object({
+  fields: Type.Array(Type.String(), { minItems: 1 }),
+  pick: Type.Union([Type.Literal("one"), Type.Literal("some")]),
+});
+const refusedFieldsSchema = Type.Union([refusedFieldSchema, refusedFieldSetSchema]);
+export type RefusedFields = Static<typeof refusedFieldsSchema>;
 const askableInputsSchema = Type.Object({
   inputs: Type.Array(
     Type.Object({
@@ -285,6 +306,18 @@ export const requestJson = async (
         path,
         body,
       );
+    if (
+      connection.askRefusedFields &&
+      Value.Check(refusedFieldsSchema, error.error.details) &&
+      Value.Check(commandObjectInputSchema, body) &&
+      ("field" in error.error.details
+        ? [error.error.details.field]
+        : error.error.details.fields
+      ).every((field) => !(field in body))
+    ) {
+      const answers = await connection.askRefusedFields(error.error.details, body);
+      if (answers !== undefined) return requestJson(connection, path, { ...body, ...answers });
+    }
     if (
       (error.error.code === "BLUEPRINT_INPUT_MISSING" ||
         error.error.code === "BLUEPRINT_INPUT_TYPE") &&
@@ -510,7 +543,7 @@ export const devboxesCommandTools = (
 ) => ({
   describe: commandTool(
     "devboxes_describe",
-    "Look up devboxes application commands before you use one. Without `command`, it lists the commands you can call, each with its `operationId`, its `effect` (read or write) and a one-line `summary`. With an exact command ID, it returns that command's manual: its input and response schemas, a line for each way it can fail, who may call it and, for an elevated write, its elevation level and `approverRoles`, the roles whose Members can approve it. With `detail: \"full\"`, the manual also gives each failure's details schema. Describe a command before you first call it with devboxes_invoke, because its description carries the rules for using it. Being listed doesn't promise a call will succeed: a command can still refuse you because of your role, the Chat policy or a stale sign-in.",
+    "Look up devboxes application commands before you use one. Without `command`, it lists devboxes' commands, each with its `operationId`, its `effect` (read or write) and a one-line `summary`. With an exact command ID, it returns that command's manual: its input and response schemas, a line for each way it can fail, who may call it and, for an elevated write, its elevation level and `approverRoles`, the roles whose Members can approve it. With `detail: \"full\"`, the manual also gives each failure's details schema. Describe a command before you first call it with devboxes_invoke, because its description carries the rules for using it. Being listed doesn't promise a call will succeed: a command can still refuse you because of your role, the Chat policy or a stale sign-in.",
     Type.Object({
       command: Type.Optional(Type.String({ minLength: 1 })),
       detail: Type.Optional(Type.Literal("full")),

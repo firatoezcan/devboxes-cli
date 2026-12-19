@@ -1,4 +1,4 @@
-import { password, select, text } from "@clack/prompts";
+import { password, select } from "@clack/prompts";
 import type { JsonValue } from "./protocol/json";
 import { Option, type Command } from "commander";
 import Type from "typebox";
@@ -26,6 +26,7 @@ import {
   answered,
   chooseOrganization,
   promptCommandInput,
+  promptRefusedFields,
   promptField,
   requireOrganization,
 } from "./prompt-input";
@@ -43,14 +44,19 @@ const providersSchema = Type.Array(
     name: Type.String(),
     deviceFlow: Type.Boolean(),
     apiKey: Type.Boolean(),
+    signInName: Type.Union([Type.String(), Type.Null()]),
     unavailable: Type.Union([Type.String(), Type.Null()]),
   }),
 );
-const accountSchema = Type.Object({ id: Type.String() });
+const accountSchema = Type.Object({ id: Type.String(), label: Type.String() });
 const connectCompleteSchema = Type.Union([
   Type.Object({ status: Type.Literal("pending"), intervalSeconds: Type.Number() }),
   Type.Object({ status: Type.Literal("failed") }),
-  Type.Object({ status: Type.Literal("completed"), accountId: Type.String() }),
+  Type.Object({
+    status: Type.Literal("completed"),
+    accountId: Type.String(),
+    label: Type.String(),
+  }),
 ]);
 
 export const addAccountCommands = (program: Command, logIn: LogIn) => {
@@ -114,7 +120,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
   const invoke = program
     .command("invoke")
     .description(
-      "Run an application command, passing its input as JSON with --input. In a terminal, if you leave out --input, devboxes asks you for the input one field at a time. Outside a terminal, or with --json, a command whose input requires no field runs with {}. When the input names a Blueprint, as it does for commands that start or continue work such as sessions.dispatch, devboxes then also asks for that Blueprint's inputs, and for the issue if the Blueprint works on one.\n\nAn elevated write needs a recent sign-in: within the last 5 minutes for a change to access or credentials, and within the last hour for any other. If yours is older, the command refuses with SESSION_NOT_FRESH; sign in again with devboxes login.",
+      "Run an application command, passing its input as JSON with --input. In a terminal, devboxes asks you one at a time for each required field that --input leaves out, and --input carries any optional field you want to set. devboxes describe <operationId> lists every field of the command, marks which are required, and says what devboxes fills for a field you leave out. When the command refuses because it needs a field devboxes can't fill, such as which Project or which hosts a secret may reach, devboxes asks you for it in a terminal, or first which of several fields to set, and sends the command again with what you typed before. Outside a terminal, or with --json, a command whose input requires no field runs with {}. When the input names a Blueprint, as it does for commands that start or continue work such as sessions.dispatch, devboxes then also asks for that Blueprint's inputs, and for the issue if the Blueprint works on one.\n\nAn elevated write needs a recent sign-in: within the last 5 minutes for a change to access or credentials, and within the last hour for any other. If yours is older, the command refuses with SESSION_NOT_FRESH; sign in again with devboxes login.",
     )
     .argument("<operationId>", "The command's ID as devboxes commands lists it.")
     .option(
@@ -130,15 +136,11 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
     }>();
     const connection = await loadCommandConnection(options, logIn);
     let result: Awaited<ReturnType<typeof invokeCommand>>;
-    if (options.input !== undefined) {
-      result = await invokeCommand(connection, {
-        command: operationId,
-        input: await readCommandInput(options.input),
-      });
-    } else if (asksInTerminal(options.json)) {
+    if (asksInTerminal(options.json)) {
+      const given = options.input === undefined ? {} : await readCommandInput(options.input);
       const description = await describeCommands(connection);
       const context = { connection, description };
-      const input = await promptCommandInput(context, operationId);
+      const input = await promptCommandInput(context, operationId, given);
       result = await invokeCommand(
         {
           ...connection,
@@ -153,10 +155,17 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
               );
             return values;
           },
+          askRefusedFields: (refused, body) =>
+            promptRefusedFields(context, operationId, refused, body),
         },
         { command: operationId, input },
         async () => description,
       );
+    } else if (options.input !== undefined) {
+      result = await invokeCommand(connection, {
+        command: operationId,
+        input: await readCommandInput(options.input),
+      });
     } else {
       const description = await describeCommands(connection);
       const operation = advertisedCommand(description, operationId);
@@ -192,7 +201,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
     )
     .option(
       "--label <label>",
-      "A name for the new model account, stored with the sign-in. A label another model account already uses is refused. In a terminal, devboxes asks for it if you leave it out.",
+      "A name for the new model account. Leave it out and devboxes names it after its provider, numbered from 2 when another account of the provider has that name. A label another model account already uses is refused.",
     )
     .option(
       "--account <id>",
@@ -212,11 +221,6 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
     const connection = await loadCommandConnection(options, logIn);
     const interactive = asksInTerminal(options.json);
     requireOrganization(interactive, options.organization);
-    if (!interactive && options.label === undefined)
-      throw new CommandError(
-        "LABEL_REQUIRED",
-        "Name the model account with --label <label>, or run the command in a terminal to enter one.",
-      );
     const organizationId =
       options.organization ??
       (
@@ -270,7 +274,12 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
           options: providers.flatMap((provider) =>
             [
               ...(provider.deviceFlow
-                ? [{ signIn: true, label: `${provider.name} (browser sign-in)` }]
+                ? [
+                    {
+                      signIn: true,
+                      label: `${provider.signInName ?? provider.name} (browser sign-in)`,
+                    },
+                  ]
                 : []),
               ...(provider.apiKey ? [{ signIn: false, label: `${provider.name} API key` }] : []),
             ].map(({ signIn, label }) => ({
@@ -287,17 +296,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
     const { provider, signIn } = await choose();
     if (provider.unavailable !== null)
       throw new CommandError("PROVIDER_UNAVAILABLE", provider.unavailable);
-    const named =
-      options.label ??
-      (await answered(
-        text({
-          message: "Name of the model account",
-          initialValue: provider.name,
-          validate: (value) => (value?.trim() ? undefined : "Enter a name."),
-          output: process.stderr,
-        }),
-      ));
-    const label = named.trim();
+    const label = options.label?.trim();
     const pasted = async (message: string) => {
       if (!interactive && process.stdin.isTTY)
         throw new CommandError(
@@ -310,6 +309,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
       return value;
     };
     let accountId: string;
+    let connectedLabel: string;
     if (signIn) {
       const started = parseResponse(
         connectStartSchema,
@@ -319,7 +319,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
             input: {
               organizationId,
               providerId: provider.id,
-              label,
+              ...(label && { label }),
               ...(options.account && { accountId: options.account }),
             },
           })
@@ -364,9 +364,10 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
           "The provider refused the sign-in. Connect again.",
         );
       accountId = result.accountId;
+      connectedLabel = result.label;
     } else {
       const auth = { type: "api", key: await pasted(`Paste the ${provider.name} API key`) };
-      accountId = parseResponse(
+      const account = parseResponse(
         accountSchema,
         (
           await invokeCommand(
@@ -374,21 +375,28 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
             options.account
               ? {
                   command: "model-accounts.update",
-                  input: { organizationId, accountId: options.account, label, auth },
+                  input: {
+                    organizationId,
+                    accountId: options.account,
+                    ...(label && { label }),
+                    auth,
+                  },
                 }
               : {
                   command: "model-accounts.add",
-                  input: { organizationId, providerId: provider.id, label, auth },
+                  input: { organizationId, providerId: provider.id, ...(label && { label }), auth },
                 },
           )
         ).data,
         options.account ? "model-accounts.update" : "model-accounts.add",
-      ).id;
+      );
+      accountId = account.id;
+      connectedLabel = account.label;
     }
     await writeOutput(
       options.json
         ? `${JSON.stringify({ status: "completed", accountId })}\n`
-        : `Connected ${label} as model account ${accountId}.\n`,
+        : `Connected ${connectedLabel} as model account ${accountId}.\n`,
     );
   });
 

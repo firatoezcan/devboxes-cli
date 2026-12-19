@@ -9,7 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import Type from "typebox";
 import Value from "typebox/value";
 
-import { apiOrigin } from "./commands";
+import { apiOrigin, commandObjectInputSchema } from "./commands";
 
 const cliEntrypoint = join(import.meta.dir, "cli.ts");
 
@@ -262,12 +262,6 @@ describe("devboxes entrypoint", () => {
       "ORGANIZATION_REQUIRED",
     ],
     [
-      "a Runner name missing outside a terminal",
-      ["--json", "runner", "add", "--organization", "0198a0b0-0000-7000-8000-000000000001"],
-      { ...scoped, XDG_CONFIG_HOME: join(fixtureDirectory, "never-added") },
-      "NAME_REQUIRED",
-    ],
-    [
       "malformed command input",
       ["--json", "invoke", "organizations.create", "--input", `@${malformedInput}`],
       scoped,
@@ -290,12 +284,6 @@ describe("devboxes entrypoint", () => {
       ["--json", "connect", "openai", "--label", "OpenAI"],
       scoped,
       "ORGANIZATION_REQUIRED",
-    ],
-    [
-      "a model account name missing outside a terminal",
-      ["--json", "connect", "openai", "--organization", "0198a0b0-0000-7000-8000-000000000001"],
-      scoped,
-      "LABEL_REQUIRED",
     ],
     [
       "an unparseable API origin",
@@ -738,6 +726,7 @@ describe("devboxes invoke in a terminal", () => {
     { id: "0198a0b0-0000-7000-8000-0000000000c2", name: "Website" },
   ];
   const uuid = { type: "string", pattern: "^[0-9a-f-]{36}$" };
+  const runners = [{ id: "0198a0b0-0000-7000-8000-0000000000d1", name: "Desk runner" }];
   const operation = (operationId: string, schema: JsonValue) => ({
     operationId,
     "x-devboxes": {
@@ -749,8 +738,11 @@ describe("devboxes invoke in a terminal", () => {
     requestBody: { content: { "application/json": { schema } } },
   });
   const requests: { path: string; body: unknown }[] = [];
-  let projectsRefused = false;
+  let organizationsRefused = false;
+  let projectChosen = false;
+  let unknownFieldChosen = false;
   let issueRequired = false;
+  let blueprintChosen = false;
   const api = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -772,7 +764,11 @@ describe("devboxes invoke in a terminal", () => {
               type: "object",
               properties: {
                 organizationId: uuid,
-                projectId: uuid,
+                projectId: {
+                  ...uuid,
+                  description:
+                    "The Project to start the work in. When it's left out, devboxes starts it in the only Project the caller can start work in, and otherwise refuses with PROJECT_REQUIRED, which lists the Projects.",
+                },
                 title: { type: "string", minLength: 1, maxLength: 300 },
                 instruction: { type: "string", minLength: 1, maxLength: 100000 },
                 blueprint: {
@@ -782,7 +778,57 @@ describe("devboxes invoke in a terminal", () => {
                 },
                 awaitWorkspaceImage: { type: "boolean" },
               },
-              required: ["organizationId", "projectId", "title", "instruction"],
+              required: ["organizationId", "title", "instruction"],
+            }),
+            operation("alerts.connect", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                tool: { enum: ["sentry", "alertmanager"] },
+                clientSecret: {
+                  type: "string",
+                  minLength: 1,
+                  writeOnly: true,
+                  description: "The Client Secret of your Sentry integration.",
+                },
+              },
+              required: ["organizationId", "tool"],
+            }),
+            operation("runners.list", {
+              type: "object",
+              properties: { organizationId: uuid },
+              required: ["organizationId"],
+            }),
+            operation("projects.configure", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                projectId: { type: "string", minLength: 1 },
+                name: { type: "string", minLength: 1, description: "The Project's name." },
+                runnerId: {
+                  type: ["string", "null"],
+                  pattern: "^[0-9a-f-]{36}$",
+                  description:
+                    "null to run the Project's work on managed machines, or the UUID of a registered Runner.",
+                },
+              },
+              required: ["organizationId", "projectId"],
+            }),
+            operation("chat.configure-policy", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                enabled: { type: "boolean", description: "Whether Chat answers." },
+                resources: {
+                  type: ["object", "null"],
+                  patternProperties: {
+                    "^[a-z][a-z0-9-]*$": { type: "string", enum: ["read", "write"] },
+                  },
+                  description:
+                    "The level Chat gets on each resource; null lets Chat use every operation.",
+                },
+              },
+              required: ["organizationId"],
             }),
             operation("model-accounts.add", {
               type: "object",
@@ -825,14 +871,104 @@ describe("devboxes invoke in a terminal", () => {
         );
       const body = await request.json();
       requests.push({ path: pathname, body });
-      if (pathname === "/api/commands/organizations/list") return Response.json({ organizations });
-      if (pathname === "/api/commands/projects/list")
-        return projectsRefused
+      if (pathname === "/api/commands/organizations/list")
+        return organizationsRefused
           ? Response.json(
-              { error: { code: "FORBIDDEN", message: "Only members can list Projects." } },
+              {
+                error: {
+                  code: "DELEGATION_CAPABILITY_FORBIDDEN",
+                  message: "This delegation can't call organizations.list.",
+                },
+              },
               { status: 403 },
             )
-          : Response.json(projects);
+          : Response.json({ organizations });
+      if (pathname === "/api/commands/runners/list") return Response.json({ runners });
+      if (
+        pathname === "/api/commands/projects/configure" &&
+        Value.Check(commandObjectInputSchema, body) &&
+        !("name" in body) &&
+        !("runnerId" in body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "PROJECT_UPDATE_EMPTY",
+              message: "Pass at least one of name and runnerId.",
+              details: { fields: ["name", "runnerId"], pick: "some" },
+            },
+          },
+          { status: 400 },
+        );
+      if (pathname === "/api/commands/projects/configure") return Response.json({ project: body });
+      if (
+        pathname === "/api/commands/chat/configure-policy" &&
+        Value.Check(commandObjectInputSchema, body) &&
+        !("enabled" in body) &&
+        !("resources" in body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "CHAT_POLICY_UPDATE_EMPTY",
+              message: "Pass at least one of enabled and resources.",
+              details: { fields: ["enabled", "resources"], pick: "some" },
+            },
+          },
+          { status: 400 },
+        );
+      if (pathname === "/api/commands/chat/configure-policy")
+        return Response.json({ policy: body });
+      if (
+        pathname === "/api/commands/alerts/connect" &&
+        (!Value.Check(Type.Object({ clientSecret: Type.String() }), body) ||
+          Value.Check(Type.Object({ tool: Type.Literal("alertmanager") }), body))
+      )
+        return Response.json(
+          {
+            error: {
+              code: "ALERT_SOURCE_INVALID",
+              message: "Sentry needs its integration's clientSecret, and Alertmanager takes none.",
+              details: { fields: ["clientSecret"], pick: "one" },
+            },
+          },
+          { status: 400 },
+        );
+      if (pathname === "/api/commands/alerts/connect")
+        return Response.json({ sourceId: "source-1" });
+      if (unknownFieldChosen && pathname === "/api/commands/sessions/dispatch")
+        return Response.json(
+          {
+            error: {
+              code: "BLUEPRINT_CHOICE_REQUIRED",
+              message: 'Project "Website" has several Blueprints.',
+              details: {
+                field: "lane",
+                choices: [{ value: "Fix a bug", name: "Fix a bug" }],
+              },
+            },
+          },
+          { status: 409 },
+        );
+      if (
+        projectChosen &&
+        pathname === "/api/commands/sessions/dispatch" &&
+        !Value.Check(Type.Object({ projectId: Type.String() }), body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "PROJECT_REQUIRED",
+              message:
+                "Nothing started: name the Project to start the work in, one of Operations, Website.",
+              details: {
+                field: "projectId",
+                choices: projects.map(({ id, name }) => ({ value: id, name })),
+              },
+            },
+          },
+          { status: 422 },
+        );
       if (
         issueRequired &&
         pathname === "/api/commands/sessions/dispatch" &&
@@ -863,44 +999,265 @@ describe("devboxes invoke in a terminal", () => {
           },
           { status: 409 },
         );
+      if (
+        blueprintChosen &&
+        pathname === "/api/commands/sessions/dispatch" &&
+        !Value.Check(Type.Object({ blueprint: Type.String() }), body)
+      )
+        return Response.json(
+          {
+            error: {
+              code: "BLUEPRINT_CHOICE_REQUIRED",
+              message:
+                'Project "Website" has several Blueprints. Choose the one that fits the work and pass its name as `blueprint`.\n- "Fix a bug": Fixes a reported bug.\n- "Weekly churn report": Writes the churn report.',
+              details: {
+                field: "blueprint",
+                choices: [
+                  { value: "Fix a bug", name: "Fix a bug", description: "Fixes a reported bug." },
+                  {
+                    value: "Weekly churn report",
+                    name: "Weekly churn report",
+                    description: "Writes the churn report.",
+                  },
+                ],
+              },
+            },
+          },
+          { status: 409 },
+        );
       return Response.json({ sessionId: "session-1" });
     },
   });
   afterAll(() => api.stop(true));
   const connection = { DEVBOXES_API_URL: api.url.origin, DEVBOXES_TOKEN: "person" };
 
-  it("asks for the input field by field, with pickers for listed IDs, and offers the optional fields", async () => {
+  it("asks for the required fields one by one, with pickers for listed IDs, and for no optional field", async () => {
     requests.length = 0;
     const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
 
     await cli.answer("Side project", "\r");
-    await cli.answer("Website", "\x1b[B\r");
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    await cli.answer("Also set", " \r");
-    await cli.answer(
-      "blueprint: Name of the Blueprint that runs the work.",
-      "Weekly churn report\r",
-    );
     const exitCode = await cli.exited();
     cli.kill();
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain('"sessionId": "session-1"');
+    expect(cli.screen()).not.toContain("blueprint");
     expect(requests).toEqual([
       { path: "/api/commands/organizations/list", body: {} },
-      { path: "/api/commands/projects/list", body: { organizationId: organizations[0]?.id } },
       {
         path: "/api/commands/sessions/dispatch",
         body: {
           organizationId: organizations[0]?.id,
-          projectId: projects[1]?.id,
           title: "Churn report",
           instruction: "Write this week's churn report.",
-          blueprint: "Weekly churn report",
         },
       },
     ]);
+  });
+
+  it("takes the fields --input sets, optional ones included, and asks in a terminal only for the required ones it leaves out", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "dispatch-blueprint.json");
+    await writeFile(input, JSON.stringify({ blueprint: "Weekly churn report" }));
+    const cli = await inTerminal(
+      ["invoke", "sessions.dispatch", "--input", `@${input}`],
+      connection,
+    );
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(requests.at(-1)).toEqual({
+      path: "/api/commands/sessions/dispatch",
+      body: {
+        blueprint: "Weekly churn report",
+        organizationId: organizations[0]?.id,
+        title: "Churn report",
+        instruction: "Write this week's churn report.",
+      },
+    });
+  });
+
+  it("asks in a terminal for the field each refusal lists choices for, by the field's description and without the refusal's text, and sends the call again with each one chosen", async () => {
+    requests.length = 0;
+    projectChosen = true;
+    blueprintChosen = true;
+    const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    await cli.answer("projectId: The Project to start the work in.", "\x1b[B\r");
+    await cli.answer("blueprint: Name of the Blueprint that runs the work.", "\x1b[B\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+    projectChosen = false;
+    blueprintChosen = false;
+
+    expect(exitCode).toBe(0);
+    expect(cli.screen()).not.toContain("Nothing started");
+    expect(cli.screen()).not.toContain("has several Blueprints");
+    const dispatched = {
+      organizationId: organizations[0]?.id,
+      title: "Churn report",
+      instruction: "Write this week's churn report.",
+    };
+    expect(requests.filter(({ path }) => path === "/api/commands/sessions/dispatch")).toEqual([
+      { path: "/api/commands/sessions/dispatch", body: dispatched },
+      {
+        path: "/api/commands/sessions/dispatch",
+        body: { ...dispatched, projectId: projects[1]?.id },
+      },
+      {
+        path: "/api/commands/sessions/dispatch",
+        body: { ...dispatched, projectId: projects[1]?.id, blueprint: "Weekly churn report" },
+      },
+    ]);
+  });
+
+  it("asks in a terminal for a field a refusal names without choices, by the field's own schema, and sends the call again with what was answered before", async () => {
+    requests.length = 0;
+    const secret = "sentry-client-secret-0123456789";
+    const cli = await inTerminal(["invoke", "alerts.connect"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("tool", "\r");
+    await cli.answer("clientSecret: The Client Secret of your Sentry integration.", `${secret}\r`);
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(cli.screen()).not.toContain("Sentry needs its integration's clientSecret");
+    expect(cli.screen()).not.toContain(secret);
+    const sent = { organizationId: organizations[0]?.id, tool: "sentry" };
+    expect(requests.filter(({ path }) => path === "/api/commands/alerts/connect")).toEqual([
+      { path: "/api/commands/alerts/connect", body: sent },
+      { path: "/api/commands/alerts/connect", body: { ...sent, clientSecret: secret } },
+    ]);
+  });
+
+  it("writes a refusal that names a field the call already set, and asks nothing", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "alertmanager-with-secret.json");
+    await writeFile(input, JSON.stringify({ tool: "alertmanager", clientSecret: "unused" }));
+    const cli = await inTerminal(["invoke", "alerts.connect", "--input", `@${input}`], connection);
+
+    await cli.answer("Side project", "\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(1);
+    expect(cli.screen()).toContain("ALERT_SOURCE_INVALID");
+    expect(requests.filter(({ path }) => path === "/api/commands/alerts/connect")).toHaveLength(1);
+  });
+
+  it("asks which of an update's fields to set, then an ID field it picks with that field's picker, never sending null for a nullable one", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "project-unchanged.json");
+    await writeFile(input, JSON.stringify({ projectId: "project-1" }));
+    const cli = await inTerminal(
+      ["invoke", "projects.configure", "--input", `@${input}`],
+      connection,
+    );
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("Set which?", "\x1b[B \r");
+    await cli.answer("Desk runner", "\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    const sent = { organizationId: organizations[0]?.id, projectId: "project-1" };
+    expect(requests.filter(({ path }) => path === "/api/commands/projects/configure")).toEqual([
+      { path: "/api/commands/projects/configure", body: sent },
+      { path: "/api/commands/projects/configure", body: { ...sent, runnerId: runners[0]?.id } },
+    ]);
+  });
+
+  it("asks a nullable map an update's refusal names for its entries, and never sends null for it", async () => {
+    requests.length = 0;
+    const input = join(fixtureDirectory, "policy-unchanged.json");
+    await writeFile(input, JSON.stringify({}));
+    const cli = await inTerminal(
+      ["invoke", "chat.configure-policy", "--input", `@${input}`],
+      connection,
+    );
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("Set which?", "\x1b[B \r");
+    await cli.answer("name of another entry", "sessions\r");
+    await cli.answer("resources.sessions", "\r");
+    await cli.answer("name of another entry", "\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    const sent = { organizationId: organizations[0]?.id };
+    expect(requests.filter(({ path }) => path === "/api/commands/chat/configure-policy")).toEqual([
+      { path: "/api/commands/chat/configure-policy", body: sent },
+      {
+        path: "/api/commands/chat/configure-policy",
+        body: { ...sent, resources: { sessions: "read" } },
+      },
+    ]);
+  });
+
+  it("asks nothing for a field a refusal lists choices for that the command doesn't take, and writes the refusal", async () => {
+    requests.length = 0;
+    unknownFieldChosen = true;
+    const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+    unknownFieldChosen = false;
+
+    expect(exitCode).toBe(1);
+    expect(cli.screen()).toContain("BLUEPRINT_CHOICE_REQUIRED");
+    expect(requests.filter(({ path }) => path === "/api/commands/sessions/dispatch")).toHaveLength(
+      1,
+    );
+  });
+
+  it("writes a refusal with choices, and asks nothing, outside a terminal", async () => {
+    requests.length = 0;
+    blueprintChosen = true;
+    const input = join(fixtureDirectory, "dispatch-unchosen.json");
+    await writeFile(
+      input,
+      JSON.stringify({
+        organizationId: organizations[0]?.id,
+        projectId: projects[0]?.id,
+        title: "Churn report",
+        instruction: "Write this week's churn report.",
+      }),
+    );
+    const result = await runCli(
+      ["--json", "invoke", "sessions.dispatch", "--input", `@${input}`],
+      connection,
+    );
+    blueprintChosen = false;
+
+    expect([result.exitCode, JSON.parse(result.stderr)]).toEqual([
+      1,
+      expect.objectContaining({
+        error: expect.objectContaining({
+          code: "BLUEPRINT_CHOICE_REQUIRED",
+          details: expect.objectContaining({ field: "blueprint" }),
+        }),
+      }),
+    ]);
+    expect(requests.filter(({ path }) => path === "/api/commands/sessions/dispatch")).toHaveLength(
+      1,
+    );
   });
 
   it("asks in one pass for the issue and every Blueprint input that the dispatch answers is missing, and sends the dispatch again with them", async () => {
@@ -909,10 +1266,8 @@ describe("devboxes invoke in a terminal", () => {
     const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
 
     await cli.answer("Side project", "\r");
-    await cli.answer("Website", "\r");
     await cli.answer("title", "Reproduce the crash\r");
     await cli.answer("instruction", "Reproduce the crash on an empty timezone.\r\r");
-    await cli.answer("Also set", "\r");
     await cli.answer("issue: The issue to work on, such as ENG-224 or 123.", "58\r");
     await cli.answer("inputs.dryRun", "\r");
     const exitCode = await cli.exited();
@@ -923,7 +1278,6 @@ describe("devboxes invoke in a terminal", () => {
     expect(cli.screen()).toContain('"sessionId": "session-1"');
     const dispatched = {
       organizationId: organizations[0]?.id,
-      projectId: projects[0]?.id,
       title: "Reproduce the crash",
       instruction: "Reproduce the crash on an empty timezone.",
     };
@@ -938,24 +1292,21 @@ describe("devboxes invoke in a terminal", () => {
 
   it("asks for an ID by typing when its list refuses", async () => {
     requests.length = 0;
-    projectsRefused = true;
+    organizationsRefused = true;
     const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
 
-    await cli.answer("Side project", "\r");
-    await cli.answer("projectId", `${projects[0]?.id}\r`);
+    await cli.answer("organizationId", `${organizations[1]?.id}\r`);
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    await cli.answer("Also set", "\r");
     const exitCode = await cli.exited();
     cli.kill();
-    projectsRefused = false;
+    organizationsRefused = false;
 
     expect(exitCode).toBe(0);
     expect(requests.at(-1)).toEqual({
       path: "/api/commands/sessions/dispatch",
       body: {
-        organizationId: organizations[0]?.id,
-        projectId: projects[0]?.id,
+        organizationId: organizations[1]?.id,
         title: "Churn report",
         instruction: "Write this week's churn report.",
       },
@@ -1002,6 +1353,7 @@ describe("devboxes connect", () => {
   let manages = true;
   let completeAnswers: object[] = [];
   const starts: unknown[] = [];
+  let startedLabel: string | undefined;
   const completions: unknown[] = [];
   const accountWrites: { operation: string; body: unknown }[] = [];
   const operation = (operationId: string) => ({
@@ -1055,23 +1407,60 @@ describe("devboxes connect", () => {
       if (pathname === "/api/commands/model-accounts/providers") {
         const unavailable = manages ? null : managersOnly;
         return Response.json([
-          { id: "openai", name: "OpenAI", deviceFlow: true, apiKey: true, unavailable },
+          {
+            id: "openai",
+            name: "OpenAI",
+            deviceFlow: true,
+            apiKey: true,
+            signInName: "ChatGPT",
+            unavailable,
+          },
           {
             id: "claude-subscription",
             name: "Claude subscription",
             deviceFlow: true,
             apiKey: false,
+            signInName: "Claude",
             unavailable,
           },
-          { id: "anthropic", name: "Anthropic", deviceFlow: false, apiKey: true, unavailable },
-          { id: "xai", name: "xAI", deviceFlow: true, apiKey: true, unavailable: managersOnly },
-          { id: "local", name: "Local", deviceFlow: false, apiKey: false, unavailable },
-          { id: "handler", name: "Handler", deviceFlow: true, apiKey: false, unavailable },
+          {
+            id: "anthropic",
+            name: "Anthropic",
+            deviceFlow: false,
+            apiKey: true,
+            signInName: null,
+            unavailable,
+          },
+          {
+            id: "xai",
+            name: "xAI",
+            deviceFlow: true,
+            apiKey: true,
+            signInName: "Grok",
+            unavailable: managersOnly,
+          },
+          {
+            id: "local",
+            name: "Local",
+            deviceFlow: false,
+            apiKey: false,
+            signInName: null,
+            unavailable,
+          },
+          {
+            id: "handler",
+            name: "Handler",
+            deviceFlow: true,
+            apiKey: false,
+            signInName: "Handler",
+            unavailable,
+          },
         ]);
       }
       if (pathname === "/api/commands/model-accounts/connect-start") {
         const body = await request.json();
         starts.push(body);
+        startedLabel = body.label;
         return Response.json({
           attemptId: "attempt-1",
           userCode: ["openai", "handler"].includes(body.providerId) ? "ABCD-1234" : null,
@@ -1087,14 +1476,19 @@ describe("devboxes connect", () => {
       if (pathname === "/api/commands/model-accounts/connect-complete") {
         completions.push(await request.json());
         return Response.json(
-          completeAnswers.shift() ?? { status: "completed", accountId: "account-1" },
+          completeAnswers.shift() ?? {
+            status: "completed",
+            accountId: "account-1",
+            label: startedLabel ?? "Claude subscription 2",
+          },
         );
       }
-      accountWrites.push({ operation: pathname, body: await request.json() });
+      const written = await request.json();
+      accountWrites.push({ operation: pathname, body: written });
       return Response.json({
         id: "account-2",
         providerId: "anthropic",
-        label: "Anthropic",
+        label: written.label ?? "Anthropic 2",
         authType: "api",
         accountLabel: null,
         version: 1,
@@ -1197,6 +1591,17 @@ describe("devboxes connect", () => {
     expect(completions).toHaveLength(5);
   });
 
+  it("says the name of the account a sign-in reaches when the Organization already has that account", async () => {
+    reset();
+    completeAnswers = [{ status: "completed", accountId: "account-7", label: "ChatGPT" }];
+    const reached = await runCli(connectTo("openai"), connection);
+
+    expect([reached.exitCode, reached.stdout]).toEqual([
+      0,
+      "Connected ChatGPT as model account account-7.\n",
+    ]);
+  });
+
   it("says which app connect-start answers that the sign-in page names", async () => {
     reset();
     const openai = await runCli(connectTo("openai"), connection);
@@ -1297,7 +1702,7 @@ describe("devboxes connect", () => {
     expect(result.stderr).toStartWith("PROVIDER_REQUIRED");
   });
 
-  it("lets a person choose every provider's sign-in or API key, greys out what they can't connect, and masks the key", async () => {
+  it("lets a person choose every provider's sign-in, by the name of what it signs in to, or API key, greys out what they can't connect, and masks the key", async () => {
     reset();
     const cli = await inTerminal(connectTo(), connection);
 
@@ -1308,11 +1713,11 @@ describe("devboxes connect", () => {
 
     expect(exitCode).toBe(0);
     for (const option of [
-      "OpenAI (browser sign-in)",
+      "ChatGPT (browser sign-in)",
       "OpenAI API key",
-      "Claude subscription (browser sign-in)",
+      "Claude (browser sign-in)",
       "Anthropic API key",
-      "xAI (browser sign-in)",
+      "Grok (browser sign-in)",
       managersOnly,
     ])
       expect(cli.screen()).toContain(option);
@@ -1333,7 +1738,7 @@ describe("devboxes connect", () => {
     expect(await cli.opened()).toBe(false);
   });
 
-  it("asks for the Organization among those where the person may connect a model account, and for the model account's name, when they are missing", async () => {
+  it("asks for the Organization among those where the person may connect a model account, leaves the model account's name to devboxes, and says the name devboxes gave it", async () => {
     reset();
     const config = join(fixtureDirectory, "connect-session.json");
     await writeFile(
@@ -1344,20 +1749,19 @@ describe("devboxes connect", () => {
     const cli = await inTerminal(["--config", config, "connect", "anthropic"], {});
 
     await cli.answer("Acme", "\r");
-    await cli.answer("Name of the model account", " key\r");
     await cli.answer("Paste the Anthropic API key", `${key}\r`);
     const exitCode = await cli.exited();
     cli.kill();
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).not.toContain("Client workspace");
+    expect(cli.screen()).toContain("Connected Anthropic 2 as model account account-2.");
     expect(accountWrites).toEqual([
       {
         operation: "/api/commands/model-accounts/add",
         body: {
           organizationId,
           providerId: "anthropic",
-          label: "Anthropic key",
           auth: { type: "api", key },
         },
       },
@@ -1381,7 +1785,7 @@ describe("devboxes connect", () => {
     manages = false;
     const cli = await inTerminal(connectTo(), connection);
 
-    await cli.answer("xAI (browser sign-in)", "\r");
+    await cli.answer("Grok (browser sign-in)", "\r");
     const exitCode = await cli.exited();
     cli.kill();
 
@@ -1468,16 +1872,13 @@ describe("devboxes runner add", () => {
 
     expect(await cli.shows("Which Organization should run work on this Runner?")).toBe(true);
     await cli.answer("Side project", "\x1b[B\r");
-    await cli.answer("Name this Runner", "\r");
     await cli.answer("Start this Runner now?", "\x1b[C\r");
     const exitCode = await cli.exited();
     cli.kill();
 
     const token = (await Bun.file(tokenFile).text()).trim();
     expect(exitCode).toBe(0);
-    expect(registrations).toEqual([
-      { organizationId: organizations[2]?.id, name: hostname(), cost: null },
-    ]);
+    expect(registrations).toEqual([{ organizationId: organizations[2]?.id, name: hostname() }]);
     expect(token).toStartWith("devboxes_runner_1_");
     expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
     expect(cli.screen()).toContain(tokenFile);
@@ -1529,6 +1930,25 @@ describe("devboxes runner add", () => {
     expect(await Bun.file(tokenFile).exists()).toBe(false);
   });
 
+  it("says that the person belongs to no Organization yet, and which commands create one or list the invitations sent to them", async () => {
+    const held = organizations.splice(0);
+    try {
+      const { env } = await runnerEnvironment();
+      const cli = await inTerminal(["runner", "add"], env);
+      const exitCode = await cli.exited();
+      cli.kill();
+
+      const said =
+        "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.";
+      expect({ exitCode, said: cli.screen().replace(/\s/g, "") }).toEqual({
+        exitCode: 1,
+        said: expect.stringContaining(said.replace(/\s/g, "")),
+      });
+    } finally {
+      organizations.push(...held);
+    }
+  });
+
   it("offers no Organization whose role runners.add's served roles leave out", async () => {
     registerRoles = ["owner"];
     try {
@@ -1565,8 +1985,21 @@ describe("devboxes runner add", () => {
     });
     expect(again.exitCode).toBe(1);
     expect(JSON.parse(again.stderr)).toMatchObject({ error: { code: "RUNNER_ALREADY_ADDED" } });
-    expect(registrations).toEqual([
-      { organizationId: organizations[0]?.id, name: "Build server", cost: null },
+    expect(registrations).toEqual([{ organizationId: organizations[0]?.id, name: "Build server" }]);
+  });
+
+  it("names a Runner added outside a terminal without --name after the computer", async () => {
+    registrations.length = 0;
+    const { env } = await runnerEnvironment();
+
+    const added = await runCli(
+      ["--json", "runner", "add", "--organization", organizations[0]?.id ?? ""],
+      env,
+    );
+
+    expect([added.exitCode, registrations]).toEqual([
+      0,
+      [{ organizationId: organizations[0]?.id, name: hostname() }],
     ]);
   });
 
@@ -2899,6 +3332,87 @@ describe("devboxes signup and login", () => {
         expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "invalid_client" } });
       }
       expect(requests).toEqual(["/api/auth/device/code", "/api/auth/device/code"]);
+    } finally {
+      await api.stop(true);
+    }
+  });
+  it("warns after a sign-in that the earlier one on the computer stays signed in when the server won't end it, and how the person ends it", async () => {
+    const api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/api/auth/sign-out") return new Response(null, { status: 500 });
+        if (pathname === "/api/auth/device/code")
+          return Response.json({
+            device_code: "device-code",
+            user_code: "ABCDEFGH",
+            verification_uri_complete: new URL("/device?user_code=ABCDEFGH", request.url).href,
+            expires_in: 60,
+            interval: 0,
+          });
+        if (pathname === "/api/auth/device/token")
+          return Response.json({ access_token: "new-session", token_type: "Bearer" });
+        return Response.json({
+          session: {},
+          user: { id: "user", email: "device@example.com", name: "Device", emailVerified: true },
+        });
+      },
+    });
+    const config = join(fixtureDirectory, "earlier-sign-in.json");
+    await Bun.write(
+      config,
+      JSON.stringify({ apiBaseUrl: `${api.url.origin}/api`, sessionToken: "earlier-session.sig" }),
+    );
+    try {
+      const result = await runCli([
+        "--json",
+        "--config",
+        config,
+        "--api",
+        api.url.origin,
+        "login",
+        "--github",
+      ]);
+
+      expect({ exitCode: result.exitCode, warning: JSON.parse(result.stdout).warning }).toEqual({
+        exitCode: 0,
+        warning:
+          "devboxes couldn't end the earlier sign-in on this computer. The server answered with HTTP 500. Find its id with account.devices, then end it with account.sign-out-device.",
+      });
+    } finally {
+      await api.stop(true);
+    }
+  });
+  it("tells the person who couldn't sign out that they're still signed in, and to run logout again", async () => {
+    const api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null, { status: 503 }),
+    });
+    const config = join(fixtureDirectory, "sign-out-refused.json");
+    await Bun.write(
+      config,
+      JSON.stringify({ apiBaseUrl: `${api.url.origin}/api`, sessionToken: "kept-session.sig" }),
+    );
+    try {
+      const result = await runCli([
+        "--json",
+        "--config",
+        config,
+        "--api",
+        api.url.origin,
+        "logout",
+      ]);
+
+      expect({ exitCode: result.exitCode, error: JSON.parse(result.stderr).error }).toMatchObject({
+        exitCode: 1,
+        error: {
+          code: "SIGN_OUT_FAILED",
+          message:
+            "devboxes couldn't sign you out. You're still signed in on this computer. Run devboxes logout again.",
+        },
+      });
     } finally {
       await api.stop(true);
     }

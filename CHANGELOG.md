@@ -1,5 +1,17 @@
 # devboxes
 
+## 0.21.0
+
+### Minor Changes
+
+- 8b8d756: `devboxes connect` and `devboxes runner add` no longer ask for a name or refuse without `--label` or `--name`: devboxes names a sign-in by what it signs in to, such as ChatGPT, and a key after its provider, numbered from 2 when another account of the provider has that name, and says the name it got, and it names a Runner after the computer.
+- 180783d: `devboxes invoke` in a terminal asks only for the required fields that `--input` leaves out, and no longer offers every optional field in an "Also set" list. When the command refuses because the call left something out, devboxes asks for it and sends the command again with what you typed before, so you never type a secret's value twice. It asks which one when the refusal lists choices, such as several Projects or Blueprints. When the command needs one of several fields, such as a secret's hosts, the choice to leave it unprotected or a database engine, or when an update changes nothing, it first asks which fields to set, showing each field's whole description.
+
+### Patch Changes
+
+- 6db280d: A command that needs an Organization, run by someone who belongs to none yet, says "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received." It said that devboxes couldn't find an Organization where they could do it, and named the roles that may.
+- 8416c4c: `devboxes logout` says "Signed out." when it signs you out. When it can't, it says "devboxes couldn't sign you out. You're still signed in on this computer. Run devboxes logout again.", and adds that the server didn't answer when that is why. A sign-in that can't end the earlier one on the computer warns "devboxes couldn't end the earlier sign-in on this computer." with the server's answer, then "Find its id with account.devices, then end it with account.sign-out-device."
+
 ## 0.20.1
 
 ### Patch Changes
