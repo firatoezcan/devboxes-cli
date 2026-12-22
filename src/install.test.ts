@@ -87,10 +87,18 @@ it("creates the startup file of a home that has none, and bash finds devboxes th
   await install(home, { SHELL: "/bin/bash" });
 
   const bash = Bun.spawn(
-    ["bash", "--noprofile", "--rcfile", join(home, bashStartupFile), "-ic", "devboxes --version"],
-    { env: { HOME: home, PATH: systemPath }, stdout: "pipe", stderr: "ignore" },
+    [
+      "bash",
+      "--noprofile",
+      "--rcfile",
+      join(home, bashStartupFile),
+      "-ic",
+      'devboxes --version > "$HOME/version"',
+    ],
+    { env: { HOME: home, PATH: systemPath }, stdout: "ignore", stderr: "ignore" },
   );
-  expect(await new Response(bash.stdout).text()).toBe(`${version}\n`);
+  expect(await bash.exited).toBe(0);
+  expect(await readFile(join(home, "version"), "utf8")).toBe(`${version}\n`);
 });
 
 it.each([
