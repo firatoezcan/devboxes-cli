@@ -33,7 +33,10 @@ $destination = Join-Path $InstallDir "devboxes.exe"
 $staged = Join-Path $InstallDir ".devboxes-$([guid]::NewGuid().ToString("N")).exe"
 $checksums = Join-Path $InstallDir ".devboxes-checksums-$([guid]::NewGuid().ToString("N"))"
 
+$progressPreferenceBefore = $ProgressPreference
 try {
+  $ProgressPreference = "SilentlyContinue"
+  Write-Host "Downloading devboxes $Version..."
   Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/SHA256SUMS" -OutFile $checksums
   Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$asset" -OutFile $staged
 
@@ -59,6 +62,7 @@ try {
     [IO.File]::Move($staged, $destination)
   }
 } finally {
+  $ProgressPreference = $progressPreferenceBefore
   Remove-Item -Force -ErrorAction SilentlyContinue $staged, $checksums
 }
 
