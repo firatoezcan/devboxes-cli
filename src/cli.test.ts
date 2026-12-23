@@ -1391,6 +1391,7 @@ describe("devboxes connect", () => {
           catalog(
             ...[
               "model-accounts.providers",
+              "model-accounts.inspect",
               "model-accounts.connect-start",
               "model-accounts.connect-complete",
               "model-accounts.add",
@@ -1472,6 +1473,25 @@ describe("devboxes connect", () => {
             unavailable,
           },
         ]);
+      }
+      if (pathname === "/api/commands/model-accounts/inspect") {
+        const { accountId } = await request.json();
+        return Response.json({
+          id: accountId,
+          accountLabel: null,
+          version: 1,
+          credentialRefusedAt: null,
+          ...(accountId === "account-endpoint"
+            ? {
+                providerId: "own-endpoint",
+                label: "Lab",
+                authType: "api",
+                host: "models.example.com",
+              }
+            : accountId === "account-openai"
+              ? { providerId: "openai", label: "OpenAI", authType: "api", host: null }
+              : { providerId: "anthropic", label: "Anthropic", authType: "api", host: null }),
+        });
       }
       if (pathname === "/api/commands/model-accounts/connect-start") {
         const body = await request.json();
@@ -1694,6 +1714,72 @@ describe("devboxes connect", () => {
         },
       },
     ]);
+  });
+
+  it("takes the provider from the account that --account names, and takes a key for an account that has one, telling a piped call without --json the host it goes to", async () => {
+    reset();
+    const replace = (accountId: string, ...flags: string[]) =>
+      runCli([...connectTo(), "--account", accountId, ...flags], connection, undefined, `${key}\n`);
+    const endpoint = await replace("account-endpoint");
+    const openai = await replace("account-openai");
+    const json = await replace("account-endpoint", "--json");
+
+    expect([endpoint.exitCode, openai.exitCode, json.exitCode]).toEqual([0, 0, 0]);
+    expect(endpoint.stderr).toContain("The key goes to models.example.com.");
+    expect(openai.stderr).not.toContain("goes to");
+    expect(json.stderr).toBe("");
+    expect(starts).toEqual([]);
+    expect(accountWrites).toEqual(
+      ["account-endpoint", "account-openai", "account-endpoint"].map((accountId) => ({
+        operation: "/api/commands/model-accounts/update",
+        body: { organizationId, accountId, label: "Claude", auth: { type: "api", key } },
+      })),
+    );
+  });
+
+  it.each([
+    {
+      when: "for another provider than the account's",
+      provider: ["openai"],
+      mayManage: true,
+      code: "PROVIDER_MISMATCH",
+    },
+    {
+      when: "from a member, who may not replace it",
+      provider: [],
+      mayManage: false,
+      code: "PROVIDER_UNAVAILABLE",
+    },
+  ])(
+    "refuses to replace an endpoint account's key $when, before it asks for one",
+    async ({ provider, mayManage, code }) => {
+      reset();
+      manages = mayManage;
+      const cli = await inTerminal(
+        [...connectTo(...provider), "--account", "account-endpoint"],
+        connection,
+      );
+      const exitCode = await cli.exited();
+      cli.kill();
+
+      expect(exitCode).toBe(1);
+      expect(cli.screen()).toContain(code);
+      expect(cli.screen()).not.toContain("Paste");
+      expect(accountWrites).toEqual([]);
+    },
+  );
+
+  it("says in the question for a new key which host it goes to, when the account's key names a base URL", async () => {
+    reset();
+    const cli = await inTerminal([...connectTo(), "--account", "account-endpoint"], connection);
+
+    await cli.answer("which goes to models.example.com", `${key}\r`);
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(cli.screen()).toContain("Paste the Lab API key, which goes to models.example.com");
+    expect(cli.screen()).not.toContain(key);
   });
 
   it("refuses to read a key or code from a terminal that shows what is typed", async () => {

@@ -49,6 +49,12 @@ const providersSchema = Type.Array(
   }),
 );
 const accountSchema = Type.Object({ id: Type.String(), label: Type.String() });
+const replacedAccountSchema = Type.Object({
+  providerId: Type.String(),
+  label: Type.String(),
+  authType: Type.String(),
+  host: Type.Union([Type.String(), Type.Null()]),
+});
 const connectCompleteSchema = Type.Union([
   Type.Object({ status: Type.Literal("pending"), intervalSeconds: Type.Number() }),
   Type.Object({ status: Type.Literal("failed") }),
@@ -189,11 +195,11 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
   const connect = program
     .command("connect")
     .description(
-      "Connect a model account to an Organization, either by signing in with the model provider or, with --api-key, by entering an API key. Without --account, this creates a new model account. With --account, the new sign-in or key replaces that existing account's credential.",
+      "Connect a model account to an Organization, either by signing in with the model provider or, with --api-key, by entering an API key. Without --account, this creates a new model account. With --account, the new sign-in or key replaces that existing account's credential, and devboxes takes the provider from the account.",
     )
     .argument(
       "[providerId]",
-      "The provider's ID, as model-accounts.providers lists it. In a terminal, devboxes asks for it if you leave it out.",
+      "The provider's ID, as model-accounts.providers lists it. Without --account, devboxes asks for it in a terminal if you leave it out.",
     )
     .option(
       "--organization <id>",
@@ -243,13 +249,42 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
       ).data,
       "model-accounts.providers",
     );
+    const replaced = options.account
+      ? parseResponse(
+          replacedAccountSchema,
+          (
+            await invokeCommand(connection, {
+              command: "model-accounts.inspect",
+              input: { organizationId, accountId: options.account },
+            })
+          ).data,
+          "model-accounts.inspect",
+        )
+      : undefined;
+    if (replaced && providerId !== undefined && providerId !== replaced.providerId)
+      throw new CommandError(
+        "PROVIDER_MISMATCH",
+        `Model account ${options.account} is an account of ${replaced.providerId}, not of ${providerId}. Leave the provider out: --account names it.`,
+      );
+    const named = replaced?.providerId ?? providerId;
     const choose = async () => {
-      if (providerId !== undefined) {
-        const provider = providers.find((entry) => entry.id === providerId);
+      if (named !== undefined) {
+        const provider =
+          providers.find((entry) => entry.id === named) ??
+          (replaced && replaced.host !== null
+            ? {
+                id: named,
+                name: replaced.label,
+                deviceFlow: false,
+                apiKey: true,
+                signInName: null,
+                unavailable: providers[0]?.unavailable ?? null,
+              }
+            : undefined);
         if (!provider)
           throw new CommandError(
             "PROVIDER_NOT_FOUND",
-            `model-accounts.providers has no provider ${providerId}.`,
+            `model-accounts.providers has no provider ${named}.`,
           );
         if (!provider.deviceFlow && !provider.apiKey)
           throw new CommandError(
@@ -261,7 +296,9 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
             "API_KEY_UNSUPPORTED",
             `${provider.name} takes no API key: run devboxes connect ${provider.id} to sign in.`,
           );
-        return { provider, signIn: provider.deviceFlow && !options.apiKey };
+        const keepsKey =
+          replaced?.authType === "api" && providerId === undefined && provider.apiKey;
+        return { provider, signIn: provider.deviceFlow && !options.apiKey && !keepsKey };
       }
       if (!interactive)
         throw new CommandError(
@@ -300,14 +337,20 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
     if (provider.unavailable !== null)
       throw new CommandError("PROVIDER_UNAVAILABLE", provider.unavailable);
     const label = options.label?.trim();
-    const pasted = async (message: string) => {
+    const pasted = async (message: string, host?: string | null) => {
       if (!interactive && process.stdin.isTTY)
         throw new CommandError(
           "INPUT_REQUIRED",
           "Pipe the key or code to stdin, or run the command in a terminal with no --json to get a masked prompt.",
         );
+      if (host && !interactive && !options.json) process.stderr.write(`The key goes to ${host}.\n`);
       const value = interactive
-        ? await answered(password({ message, output: process.stderr }))
+        ? await answered(
+            password({
+              message: host ? `${message}, which goes to ${host}` : message,
+              output: process.stderr,
+            }),
+          )
         : (await Bun.stdin.text()).trim();
       return value;
     };
@@ -369,7 +412,10 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
       accountId = result.accountId;
       connectedLabel = result.label;
     } else {
-      const auth = { type: "api", key: await pasted(`Paste the ${provider.name} API key`) };
+      const auth = {
+        type: "api",
+        key: await pasted(`Paste the ${provider.name} API key`, replaced?.host),
+      };
       const account = parseResponse(
         accountSchema,
         (
