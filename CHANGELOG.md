@@ -1,5 +1,24 @@
 # devboxes
 
+## 0.22.0
+
+### Minor Changes
+
+- d92e708: `devboxes connect --account <id>` takes the provider from the account, so you no longer name it, and it also replaces the key of an OpenAI-compatible endpoint.
+- `devboxes connect --account <id>` refuses a provider that isn't the account's, so a key can't go to another provider's address.
+- `devboxes connect --account <id>` tells you which host the new key goes to when that isn't the provider's own address.
+
+### Patch Changes
+
+- a2f9f73: `devboxes invoke` takes the input as JSON in the command, as in `--input '{"organizationId":"…"}'`, except for commands that take a secret, which still read it from a file or stdin.
+- `devboxes invoke sessions.dispatch` in a terminal says at once when there's no Project, and which command creates one.
+- One Enter ends your answer when `devboxes invoke` asks for an address, a name or a title.
+- bf11a9a: You can type to narrow the list of providers in `devboxes connect`, and the lists of Projects, Sessions and other entries in `devboxes invoke`.
+- 22c3c75: The Windows install script takes seconds in Windows PowerShell 5.1, where it took minutes.
+- 1b38faa: The Windows install script puts the CLI's folder on your user Path, or names the folder for you to add when it can't.
+- fb8692a: The CLI's questions, help and errors no longer call your Personal Space an Organization.
+- d892877: `devboxes runner add` no longer asks you to sign in again when your sign-in is older than 5 minutes.
+
 ## 0.21.1
 
 ### Patch Changes
