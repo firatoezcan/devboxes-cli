@@ -1,5 +1,11 @@
 # devboxes
 
+## 0.21.1
+
+### Patch Changes
+
+- 5c17bea: The install script puts the folder it installs to on your PATH, in the startup file of zsh, bash or fish. If it can't, it prints the line to add yourself.
+
 ## 0.21.0
 
 ### Minor Changes

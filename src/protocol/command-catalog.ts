@@ -14,6 +14,8 @@ export const organizationRoles = ["owner", "admin", "member", "reviewer", "viewe
 
 export const invitedRole: (typeof organizationRoles)[number] = "member";
 
+export const defaultRunnerName = "Runner";
+
 export const credentialRoles: readonly (typeof organizationRoles)[number][] = ["owner", "admin"];
 
 export const grantableRoles = (

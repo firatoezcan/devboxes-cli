@@ -54,10 +54,11 @@ esac
 asset="devboxes-${version}-${platform}-${architecture}"
 base_url="https://github.com/${repository}/releases/download/v${version}"
 install_dir="${DEVBOXES_INSTALL_DIR:-${HOME}/.local/bin}"
-destination="${install_dir}/devboxes"
 
 umask 022
 mkdir -p "$install_dir"
+install_dir="$(CDPATH='' cd -- "$install_dir" && pwd)"
+destination="${install_dir}/devboxes"
 if [ -d "$destination" ]; then
   echo "devboxes install destination is a directory: ${destination}" >&2
   exit 1
@@ -104,6 +105,46 @@ rm -f "$checksums"
 echo "Installed devboxes ${version} at ${destination}"
 case ":${PATH}:" in
   *":${install_dir}:"*) ;;
-  *) echo "Add ${install_dir} to PATH, then open a new terminal." ;;
+  *)
+    home="${HOME:-}"
+    login_shell="${SHELL:-}"
+    if [ -z "$home" ]; then login_shell=""; fi
+    path_start=""
+    path_rest="$install_dir"
+    case "$install_dir" in
+      "${home:-$install_dir}"/*)
+        path_start="\$HOME"
+        path_rest="${install_dir#"$home"}"
+        ;;
+    esac
+    path_entry="${path_start}$(printf '%s' "$path_rest" | sed 's/[\\"$`]/\\&/g')"
+    path_line="export PATH=\"${path_entry}:\$PATH\""
+    case "${login_shell##*/}" in
+      zsh) startup_file="${ZDOTDIR:-$home}/.zshrc" ;;
+      bash)
+        startup_file="${home}/.bashrc"
+        if [ "$platform" = darwin ]; then
+          startup_file="${home}/.bash_profile"
+          for existing in "${home}/.profile" "${home}/.bash_login" "${home}/.bash_profile"; do
+            if [ -e "$existing" ]; then startup_file="$existing"; fi
+          done
+        fi
+        ;;
+      fish)
+        startup_file="${XDG_CONFIG_HOME:-$home/.config}/fish/config.fish"
+        path_line="set --export PATH \"${path_entry}\" \$PATH"
+        ;;
+      *) startup_file="" ;;
+    esac
+    if [ -n "$startup_file" ] && {
+      grep -qxF -- "$path_line" "$startup_file" ||
+        { mkdir -p "${startup_file%/*}" && printf '\n# devboxes\n%s\n' "$path_line" >>"$startup_file"; }
+    } 2>/dev/null; then
+      echo "${startup_file} puts ${install_dir} on PATH in new terminals. For this one, run:"
+    else
+      echo "Add ${install_dir} to PATH in ${startup_file:-the startup file of your shell}, and run the same line to use devboxes in this terminal:"
+    fi
+    echo "  ${path_line}"
+    ;;
 esac
 echo "Next: devboxes login"
