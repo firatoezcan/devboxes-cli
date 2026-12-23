@@ -10,7 +10,7 @@ export const commandDocumentSchema = Type.Object({
   components: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
-export const organizationRoles = ["owner", "admin", "member", "reviewer", "viewer"] as const;
+export const organizationRoles = ["owner", "admin", "member", "reviewer"] as const;
 
 export const invitedRole: (typeof organizationRoles)[number] = "member";
 
@@ -74,13 +74,19 @@ const elevationSchema = Type.Union([
 
 export type Elevation = Static<typeof elevationSchema>;
 
+const elevationConditionSchema = Type.Union([
+  Type.Literal("sensitive"),
+  Type.Literal("replaces"),
+  Type.Literal("more-than-models"),
+]);
+
 export const commandContractSchema = Type.Union([
   Type.Object({ effect: Type.Literal("read"), ...contractFields }, { additionalProperties: false }),
   Type.Object(
     {
       effect: Type.Literal("write"),
       elevated: elevationSchema,
-      elevatedWhen: Type.Optional(Type.Literal("sensitive")),
+      elevatedWhen: Type.Optional(elevationConditionSchema),
       approverRoles: Type.Optional(
         Type.Immutable(
           Type.Array(Type.Enum(organizationRoles), { uniqueItems: true, minItems: 1 }),
@@ -91,7 +97,6 @@ export const commandContractSchema = Type.Union([
           Type.Array(Type.Enum(organizationRoles), { uniqueItems: true, minItems: 1 }),
         ),
       ),
-      instructsWork: Type.Optional(Type.Literal(true)),
       postsAtOnce: Type.Optional(Type.Literal(true)),
       chatOwnRequests: Type.Optional(Type.Literal(true)),
       ...contractFields,
@@ -108,13 +113,14 @@ export const servedContractSchema = Type.Union([
   Type.Object({
     effect: Type.Literal("write"),
     elevated: elevationSchema,
-    elevatedWhen: Type.Optional(Type.Literal("sensitive")),
+    elevatedWhen: Type.Optional(elevationConditionSchema),
     ...servedFields,
   }),
 ]);
 
 export const elevationOf = (contract: CommandContract, sensitive: boolean): Elevation =>
-  contract.effect === "write" && (contract.elevatedWhen !== "sensitive" || sensitive)
+  contract.effect === "write" &&
+  (contract.elevatedWhen === undefined || (contract.elevatedWhen === "sensitive" && sensitive))
     ? contract.elevated
     : false;
 

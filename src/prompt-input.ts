@@ -1,4 +1,13 @@
-import { confirm, isCancel, multiline, multiselect, password, select, text } from "@clack/prompts";
+import {
+  autocomplete,
+  confirm,
+  isCancel,
+  multiline,
+  multiselect,
+  password,
+  select,
+  text,
+} from "@clack/prompts";
 import type { JsonValue } from "./protocol/json";
 import { describeErrors } from "./values/validation-errors";
 import Type from "typebox";
@@ -196,18 +205,19 @@ export const promptField = async (
   const choices = await listed(context, name, scope);
   if (choices?.length) {
     return answered(
-      select({
+      autocomplete({
         message,
         options: choices.map((choice) => ({
           value: choice.id,
           label: choice.name ?? choice.title ?? choice.label ?? choice.email ?? choice.id,
           hint: choice.id,
         })),
+        validate: (id) => (id ? undefined : "Choose one."),
         output: process.stderr,
       }),
     );
   }
-  const prompt = field.writeOnly ? password : (field.maxLength ?? 0) > 300 ? multiline : text;
+  const prompt = field.writeOnly ? password : (field.maxLength ?? 0) >= 2000 ? multiline : text;
   return answered(
     prompt({ message, validate: (value) => problem(field, value ?? ""), output: process.stderr }),
   );
@@ -231,7 +241,7 @@ export const requireOrganization = (interactive: boolean, named: string | undefi
   if (!interactive && named === undefined)
     throw new CommandError(
       "ORGANIZATION_REQUIRED",
-      "Name the Organization with --organization <id>, or run the command in a terminal to choose one.",
+      "Pass --organization <id>, or run the command in a terminal to choose.",
     );
 };
 
@@ -258,7 +268,7 @@ export const chooseOrganization = async (
     if (!organization)
       throw new CommandError(
         "ORGANIZATION_NOT_FOUND",
-        `devboxes can't find an Organization with the ID ${named} that you belong to.`,
+        `You aren't a member of ${named}. devboxes invoke organizations.list shows where you are one.`,
       );
     return organization;
   }
@@ -268,19 +278,19 @@ export const chooseOrganization = async (
   if (context.connection.delegation && contract.delegable === undefined)
     throw new CommandError(
       "ORGANIZATION_REQUIRED",
-      "devboxes can't list your Organizations with a delegation token. Name the Organization with --organization <id>.",
+      "A delegation token can't list where you're a member. Name one with --organization <id>.",
     );
   const belongs = await listed();
   if (belongs.length === 0)
     throw new CommandError(
       "ORGANIZATION_NOT_FOUND",
-      "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.",
+      "You aren't a member anywhere yet. Create a team with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.",
     );
   const allowed = belongs.filter((entry) => contract.roles.includes(entry.role));
   if (allowed.length === 0)
     throw new CommandError(
       "ORGANIZATION_NOT_FOUND",
-      `devboxes can't find an Organization where you can ${deed}. Only an Organization's ${contract.roles.join(" or ")} can ${deed}.`,
+      `Your role doesn't let you ${deed}. It takes the role ${contract.roles.join(" or ")}.`,
     );
   return answered(
     select({
@@ -303,6 +313,15 @@ export const promptCommandInput = async (
   const value = { ...given };
   if (context.connection.organizationId && value.organizationId === undefined)
     value.organizationId = context.connection.organizationId;
+  const organization = schema.properties.organizationId;
+  if (operationId === "sessions.dispatch" && organization && value.projectId === undefined) {
+    value.organizationId ??= await promptField(context, "organizationId", organization, value);
+    if ((await listed(context, "projectId", value))?.length === 0)
+      throw new CommandError(
+        "PROJECT_REQUIRED",
+        "There's no Project to start the work in. An owner or admin creates one with devboxes invoke projects.create.",
+      );
+  }
   return promptObject(context, "", schema, value, value);
 };
 

@@ -26,14 +26,17 @@ if (-not $InstallDir) {
   $InstallDir = Join-Path $localAppData "Programs\devboxes\bin"
 }
 
+$InstallDir = (New-Item -ItemType Directory -Force -Path $InstallDir).FullName
 $asset = "devboxes-$Version-windows-x64.exe"
 $baseUrl = "https://github.com/$repository/releases/download/v$Version"
 $destination = Join-Path $InstallDir "devboxes.exe"
 $staged = Join-Path $InstallDir ".devboxes-$([guid]::NewGuid().ToString("N")).exe"
 $checksums = Join-Path $InstallDir ".devboxes-checksums-$([guid]::NewGuid().ToString("N"))"
 
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$progressPreferenceBefore = $ProgressPreference
 try {
+  $ProgressPreference = "SilentlyContinue"
+  Write-Host "Downloading devboxes $Version..."
   Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/SHA256SUMS" -OutFile $checksums
   Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$asset" -OutFile $staged
 
@@ -59,11 +62,26 @@ try {
     [IO.File]::Move($staged, $destination)
   }
 } finally {
+  $ProgressPreference = $progressPreferenceBefore
   Remove-Item -Force -ErrorAction SilentlyContinue $staged, $checksums
 }
 
 Write-Host "Installed devboxes $Version at $destination"
-if (($env:PATH -split [IO.Path]::PathSeparator) -notcontains $InstallDir) {
-  Write-Host "Add $InstallDir to PATH, then open a new terminal."
+if (($env:PATH -split ";") -notcontains $InstallDir) {
+  $pathLine = '$env:PATH = "{0};$env:PATH"' -f $InstallDir
+  try {
+    $userPath = (Get-Item "HKCU:\Environment").GetValue("Path", "", "DoNotExpandEnvironmentNames")
+    if (($userPath -split ";") -notcontains $InstallDir) {
+      $entries = @($InstallDir) + @($userPath -split ";" | Where-Object { $_ })
+      Set-ItemProperty "HKCU:\Environment" -Name Path -Value ($entries -join ";") -Type ExpandString
+      $announcement = "devboxes-path-changed"
+      [Environment]::SetEnvironmentVariable($announcement, "1", "User")
+      [Environment]::SetEnvironmentVariable($announcement, [NullString]::Value, "User")
+    }
+    Write-Host "Your user Path holds $InstallDir in new terminals. For this one, run:"
+  } catch {
+    Write-Host "Add $InstallDir to Path in your user environment variables, and run this to use devboxes in this terminal:"
+  }
+  Write-Host "  $pathLine"
 }
 Write-Host "Next: devboxes login"

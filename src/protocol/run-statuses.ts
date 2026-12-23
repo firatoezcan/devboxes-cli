@@ -41,6 +41,8 @@ export const isHandedOffStep = (
 export const reviewReasonText = (handoffReason: string | null) =>
   handoffReason?.replace(/^[A-Z][A-Z_]*: /, "") ?? null;
 
+export const checksUnreadableCode = "CHECKS_UNREADABLE";
+
 export const runReviewLine = (
   review:
     | {
@@ -55,7 +57,6 @@ export const runReviewLine = (
       }
     | null
     | undefined,
-  needs = "you",
 ): string | null => {
   if (!review) return null;
   const why = reviewReasonText(review.handoffReason);
@@ -80,11 +81,11 @@ export const runReviewLine = (
         ? "Waiting for the pull request's checks, then devboxes merges it"
         : "Waiting for the pull request's checks";
     case "ready":
-      return "Checks passed";
+      return review.handoffReason?.startsWith(`${checksUnreadableCode}: `) ? why : "Checks passed";
     case "held":
       return why ?? "Checks passed. devboxes won't merge the pull request.";
     case "stuck":
-      return why ?? `devboxes stopped and needs ${needs}.`;
+      return why ?? "devboxes stopped and needs a person.";
     case "merged":
       return "Merged";
     case "closed":
@@ -92,7 +93,7 @@ export const runReviewLine = (
     case "passed":
       return why ?? "Checks passed";
     case "handed_off":
-      return why ?? `devboxes stopped and needs ${needs}.`;
+      return why ?? "devboxes stopped and needs a person.";
   }
 };
 

@@ -64,8 +64,10 @@ secret may be sent to, the CLI asks you for that field and sends the operation a
 with what you typed before. When it needs one of several fields, or an update names
 no field to change, the CLI first asks which to set.
 
-Scripts and agents pass the input as JSON instead, from a file with
-`--input @organization.json` or from stdin with `--input -`. Without a terminal or
+Scripts and agents pass the input as JSON instead: in the command with
+`--input '{"name":"My team"}'`, from a file with `--input @organization.json`
+or from stdin with `--input -`. A command that takes a
+secret, such as a key or a token, reads its input only from a file or stdin. Without a terminal or
 with `--json`, `devboxes invoke` requires `--input`. `--json` selects
 machine-readable output.
 

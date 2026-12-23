@@ -88,7 +88,7 @@ await symlink(
 const scoped = { DEVBOXES_API_URL: "https://api.example.com", DEVBOXES_TOKEN: "scoped" };
 const unusedOrigin = "http://127.0.0.1:9";
 const listen = ["--json", "--api", "https://api.example.com", "runner", "listen"];
-const everyRole = ["owner", "admin", "member", "reviewer", "viewer"];
+const everyRole = ["owner", "admin", "member", "reviewer"];
 
 const catalog = <Operation extends { operationId: string }>(...operations: Operation[]) => ({
   openapi: "3.0.3",
@@ -260,24 +260,6 @@ describe("devboxes entrypoint", () => {
       ["--json", "runner", "add", "--name", "Office Mac"],
       { ...scoped, XDG_CONFIG_HOME: join(fixtureDirectory, "never-added") },
       "ORGANIZATION_REQUIRED",
-    ],
-    [
-      "malformed command input",
-      ["--json", "invoke", "organizations.create", "--input", `@${malformedInput}`],
-      scoped,
-      "INVALID_INPUT_JSON",
-    ],
-    [
-      "a missing input file",
-      [
-        "--json",
-        "invoke",
-        "organizations.create",
-        "--input",
-        `@${join(fixtureDirectory, "absent.json")}`,
-      ],
-      scoped,
-      "INPUT_FILE_NOT_FOUND",
     ],
     [
       "an Organization missing outside a terminal",
@@ -740,6 +722,7 @@ describe("devboxes invoke in a terminal", () => {
   const requests: { path: string; body: unknown }[] = [];
   let organizationsRefused = false;
   let projectChosen = false;
+  let noProject = false;
   let unknownFieldChosen = false;
   let issueRequired = false;
   let blueprintChosen = false;
@@ -779,6 +762,11 @@ describe("devboxes invoke in a terminal", () => {
                 awaitWorkspaceImage: { type: "boolean" },
               },
               required: ["organizationId", "title", "instruction"],
+            }),
+            operation("invitations.create", {
+              type: "object",
+              properties: { organizationId: uuid, email: { type: "string", maxLength: 320 } },
+              required: ["organizationId", "email"],
             }),
             operation("alerts.connect", {
               type: "object",
@@ -884,6 +872,8 @@ describe("devboxes invoke in a terminal", () => {
             )
           : Response.json({ organizations });
       if (pathname === "/api/commands/runners/list") return Response.json({ runners });
+      if (pathname === "/api/commands/projects/list")
+        return Response.json(noProject ? [] : projects);
       if (
         pathname === "/api/commands/projects/configure" &&
         Value.Check(commandObjectInputSchema, body) &&
@@ -1044,17 +1034,109 @@ describe("devboxes invoke in a terminal", () => {
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain('"sessionId": "session-1"');
     expect(cli.screen()).not.toContain("blueprint");
-    expect(requests).toEqual([
-      { path: "/api/commands/organizations/list", body: {} },
-      {
-        path: "/api/commands/sessions/dispatch",
-        body: {
-          organizationId: organizations[0]?.id,
-          title: "Churn report",
-          instruction: "Write this week's churn report.",
-        },
+    expect(requests.at(-1)).toEqual({
+      path: "/api/commands/sessions/dispatch",
+      body: {
+        organizationId: organizations[0]?.id,
+        title: "Churn report",
+        instruction: "Write this week's churn report.",
       },
-    ]);
+    });
+  });
+
+  it("takes the input as JSON in the command itself", async () => {
+    requests.length = 0;
+    const input = { organizationId: organizations[0]?.id, instruction: "Say it's done." };
+    const result = await runCli(
+      ["--json", "invoke", "sessions.dispatch", "--input", JSON.stringify(input)],
+      connection,
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([{ path: "/api/commands/sessions/dispatch", body: input }]);
+  });
+
+  it.each([
+    { form: "JSON", input: '{"auth":{"type":"api","key":"hunter2"}}' },
+    { form: "broken JSON", input: '{"auth":{"type":"api","key":hunter2}}' },
+  ])(
+    "takes no $form in the command itself for a command whose input can hold a secret, and neither repeats nor sends it",
+    async ({ input }) => {
+      requests.length = 0;
+      const result = await runCli(
+        ["--json", "invoke", "model-accounts.add", "--input", input],
+        connection,
+      );
+
+      expect(result.exitCode).toBe(1);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "INVALID_INPUT_SOURCE" } });
+      expect(result.stdout + result.stderr).not.toContain("hunter2");
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["malformed input", `@${malformedInput}`, "INVALID_INPUT_JSON"],
+    ["input that names a file without @", "dispatch.json", "INVALID_INPUT_JSON"],
+    ["a missing input file", `@${join(fixtureDirectory, "absent.json")}`, "INPUT_FILE_NOT_FOUND"],
+  ])("reports %s with its own error code", async (_case, input, code) => {
+    const result = await runCli(
+      ["--json", "invoke", "sessions.dispatch", "--input", input],
+      connection,
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it("takes one line, and Enter as its end, for an address, a name or a title", async () => {
+    requests.length = 0;
+    const cli = await inTerminal(["invoke", "invitations.create"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("email", "ada@example.com\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode, cli.screen()).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({
+      organizationId: organizations[0]?.id,
+      email: "ada@example.com",
+    });
+  });
+
+  it("says that there's no Project and which command creates one before it asks for the work", async () => {
+    requests.length = 0;
+    noProject = true;
+    try {
+      const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+      await cli.answer("Side project", "\r");
+      const exitCode = await cli.exited();
+      cli.kill();
+
+      expect(exitCode).toBe(1);
+      expect(cli.screen()).toContain("projects.create");
+      expect(cli.screen()).not.toContain("instruction");
+      expect(requests.map(({ path }) => path)).not.toContain("/api/commands/sessions/dispatch");
+    } finally {
+      noProject = false;
+    }
+  });
+
+  it("finds a listed ID by the name a person types, and keeps asking when Enter finds none", async () => {
+    requests.length = 0;
+    const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+
+    await cli.answer("organizationId", "zzz\r");
+    expect(await cli.shows("Choose one."), cli.screen()).toBe(true);
+    cli.type("\x7f\x7f\x7fside\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode, cli.screen()).toBe(0);
+    expect(requests.at(-1)?.body).toMatchObject({ organizationId: organizations[1]?.id });
   });
 
   it("takes the fields --input sets, optional ones included, and asks in a terminal only for the required ones it leaves out", async () => {
@@ -1375,6 +1457,7 @@ describe("devboxes connect", () => {
           catalog(
             ...[
               "model-accounts.providers",
+              "model-accounts.inspect",
               "model-accounts.connect-start",
               "model-accounts.connect-complete",
               "model-accounts.add",
@@ -1456,6 +1539,25 @@ describe("devboxes connect", () => {
             unavailable,
           },
         ]);
+      }
+      if (pathname === "/api/commands/model-accounts/inspect") {
+        const { accountId } = await request.json();
+        return Response.json({
+          id: accountId,
+          accountLabel: null,
+          version: 1,
+          credentialRefusedAt: null,
+          ...(accountId === "account-endpoint"
+            ? {
+                providerId: "own-endpoint",
+                label: "Lab",
+                authType: "api",
+                host: "models.example.com",
+              }
+            : accountId === "account-openai"
+              ? { providerId: "openai", label: "OpenAI", authType: "api", host: null }
+              : { providerId: "anthropic", label: "Anthropic", authType: "api", host: null }),
+        });
       }
       if (pathname === "/api/commands/model-accounts/connect-start") {
         const body = await request.json();
@@ -1680,6 +1782,72 @@ describe("devboxes connect", () => {
     ]);
   });
 
+  it("takes the provider from the account that --account names, and takes a key for an account that has one, telling a piped call without --json the host it goes to", async () => {
+    reset();
+    const replace = (accountId: string, ...flags: string[]) =>
+      runCli([...connectTo(), "--account", accountId, ...flags], connection, undefined, `${key}\n`);
+    const endpoint = await replace("account-endpoint");
+    const openai = await replace("account-openai");
+    const json = await replace("account-endpoint", "--json");
+
+    expect([endpoint.exitCode, openai.exitCode, json.exitCode]).toEqual([0, 0, 0]);
+    expect(endpoint.stderr).toContain("The key goes to models.example.com.");
+    expect(openai.stderr).not.toContain("goes to");
+    expect(json.stderr).toBe("");
+    expect(starts).toEqual([]);
+    expect(accountWrites).toEqual(
+      ["account-endpoint", "account-openai", "account-endpoint"].map((accountId) => ({
+        operation: "/api/commands/model-accounts/update",
+        body: { organizationId, accountId, label: "Claude", auth: { type: "api", key } },
+      })),
+    );
+  });
+
+  it.each([
+    {
+      when: "for another provider than the account's",
+      provider: ["openai"],
+      mayManage: true,
+      code: "PROVIDER_MISMATCH",
+    },
+    {
+      when: "from a member, who may not replace it",
+      provider: [],
+      mayManage: false,
+      code: "PROVIDER_UNAVAILABLE",
+    },
+  ])(
+    "refuses to replace an endpoint account's key $when, before it asks for one",
+    async ({ provider, mayManage, code }) => {
+      reset();
+      manages = mayManage;
+      const cli = await inTerminal(
+        [...connectTo(...provider), "--account", "account-endpoint"],
+        connection,
+      );
+      const exitCode = await cli.exited();
+      cli.kill();
+
+      expect(exitCode).toBe(1);
+      expect(cli.screen()).toContain(code);
+      expect(cli.screen()).not.toContain("Paste");
+      expect(accountWrites).toEqual([]);
+    },
+  );
+
+  it("says in the question for a new key which host it goes to, when the account's key names a base URL", async () => {
+    reset();
+    const cli = await inTerminal([...connectTo(), "--account", "account-endpoint"], connection);
+
+    await cli.answer("which goes to models.example.com", `${key}\r`);
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(cli.screen()).toContain("Paste the Lab API key, which goes to models.example.com");
+    expect(cli.screen()).not.toContain(key);
+  });
+
   it("refuses to read a key or code from a terminal that shows what is typed", async () => {
     reset();
     const cli = await inTerminal([...connectTo("anthropic"), "--json"], connection);
@@ -1702,7 +1870,7 @@ describe("devboxes connect", () => {
     expect(result.stderr).toStartWith("PROVIDER_REQUIRED");
   });
 
-  it("lets a person choose every provider's sign-in, by the name of what it signs in to, or API key, greys out what they can't connect, and masks the key", async () => {
+  it("lets a person choose every provider's sign-in, by the name of what it signs in to, or API key, says why they can't connect the others, and masks the key", async () => {
     reset();
     const cli = await inTerminal(connectTo(), connection);
 
@@ -1736,6 +1904,33 @@ describe("devboxes connect", () => {
       },
     ]);
     expect(await cli.opened()).toBe(false);
+  });
+
+  it("finds a provider by what the person types, and keeps asking when Enter finds none", async () => {
+    reset();
+    const cli = await inTerminal(connectTo(), connection);
+
+    await cli.answer("Connect", "zzz\r");
+    expect(await cli.shows("Choose a provider."), cli.screen()).toBe(true);
+    cli.type("\x7f\x7f\x7fanthropic\r");
+    await cli.answer("Paste the Anthropic API key", `${key}\r`);
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(accountWrites).toMatchObject([{ body: { providerId: "anthropic" } }]);
+  });
+
+  it("finds a provider's sign-in by the provider's name, also where the sign-in has another", async () => {
+    reset();
+    const cli = await inTerminal(connectTo(), connection);
+
+    await cli.answer("Connect", "openai\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode, cli.screen()).toBe(0);
+    expect(cli.screen()).toContain("https://sign-in.example/openai");
   });
 
   it("asks for the Organization among those where the person may connect a model account, leaves the model account's name to devboxes, and says the name devboxes gave it", async () => {
@@ -1776,11 +1971,11 @@ describe("devboxes connect", () => {
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain(
-      "ORGANIZATION_REQUIRED: devboxes can't list your Organizations with a delegation token. Name the Organization with --organization <id>.",
+      "ORGANIZATION_REQUIRED: A delegation token can't list where you're a member. Name one with --organization <id>.",
     );
   });
 
-  it("won't connect a greyed-out option that Enter chose", async () => {
+  it("won't connect an option the person can't connect that Enter chose", async () => {
     reset();
     manages = false;
     const cli = await inTerminal(connectTo(), connection);
@@ -1870,7 +2065,7 @@ describe("devboxes runner add", () => {
     const { tokenFile, env } = await runnerEnvironment();
     const cli = await inTerminal(["runner", "add"], env);
 
-    expect(await cli.shows("Which Organization should run work on this Runner?")).toBe(true);
+    expect(await cli.shows("Whose work should this Runner run?")).toBe(true);
     await cli.answer("Side project", "\x1b[B\r");
     await cli.answer("Start this Runner now?", "\x1b[C\r");
     const exitCode = await cli.exited();
@@ -1939,7 +2134,7 @@ describe("devboxes runner add", () => {
       cli.kill();
 
       const said =
-        "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.";
+        "You aren't a member anywhere yet. Create a team with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.";
       expect({ exitCode, said: cli.screen().replace(/\s/g, "") }).toEqual({
         exitCode: 1,
         said: expect.stringContaining(said.replace(/\s/g, "")),
