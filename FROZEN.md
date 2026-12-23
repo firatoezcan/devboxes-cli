@@ -349,7 +349,7 @@ branch already holds the pushed commit, the API records it without updating the
 branch. When a Run or work turn pauses at its model account's usage limit before
 its publish node runs, the executor runs that node before it saves the
 checkpoint. The node commits the uncommitted changes as `Pause at the <provider>
-usage limit: checkpoint of <Session title>` and pushes to
+usage limit: checkpoint` and pushes to
 `refs/devboxes/checkpoint/<Run>/<UUID>` instead of the push ref. With nothing to
 push, the node is skipped. The API publishes that ref to the Session's branch in
 the same way but opens no pull request. A Run that starts from such a checkpoint
