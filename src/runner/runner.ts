@@ -157,7 +157,7 @@ export const addRunnerCommands = (program: Command) => {
   const add = runner
     .command("add")
     .description(
-      "Register this computer as a Runner. It saves the Runner's key as devboxes/runner/token in the config folder, where devboxes runner listen will find it. Because it calls runners.add, you need to be an owner or admin and to have signed in within the last 5 minutes.",
+      "Register this computer as a Runner. It saves the Runner's key as devboxes/runner/token in the config folder, where devboxes runner listen will find it. You need to be an owner or admin.",
     )
     .option(
       "--organization <id>",
