@@ -88,7 +88,7 @@ await symlink(
 const scoped = { DEVBOXES_API_URL: "https://api.example.com", DEVBOXES_TOKEN: "scoped" };
 const unusedOrigin = "http://127.0.0.1:9";
 const listen = ["--json", "--api", "https://api.example.com", "runner", "listen"];
-const everyRole = ["owner", "admin", "member", "reviewer", "viewer"];
+const everyRole = ["owner", "admin", "member", "reviewer"];
 
 const catalog = <Operation extends { operationId: string }>(...operations: Operation[]) => ({
   openapi: "3.0.3",
