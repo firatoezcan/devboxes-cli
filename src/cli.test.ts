@@ -262,24 +262,6 @@ describe("devboxes entrypoint", () => {
       "ORGANIZATION_REQUIRED",
     ],
     [
-      "malformed command input",
-      ["--json", "invoke", "organizations.create", "--input", `@${malformedInput}`],
-      scoped,
-      "INVALID_INPUT_JSON",
-    ],
-    [
-      "a missing input file",
-      [
-        "--json",
-        "invoke",
-        "organizations.create",
-        "--input",
-        `@${join(fixtureDirectory, "absent.json")}`,
-      ],
-      scoped,
-      "INPUT_FILE_NOT_FOUND",
-    ],
-    [
       "an Organization missing outside a terminal",
       ["--json", "connect", "openai", "--label", "OpenAI"],
       scoped,
@@ -740,6 +722,7 @@ describe("devboxes invoke in a terminal", () => {
   const requests: { path: string; body: unknown }[] = [];
   let organizationsRefused = false;
   let projectChosen = false;
+  let noProject = false;
   let unknownFieldChosen = false;
   let issueRequired = false;
   let blueprintChosen = false;
@@ -779,6 +762,11 @@ describe("devboxes invoke in a terminal", () => {
                 awaitWorkspaceImage: { type: "boolean" },
               },
               required: ["organizationId", "title", "instruction"],
+            }),
+            operation("invitations.create", {
+              type: "object",
+              properties: { organizationId: uuid, email: { type: "string", maxLength: 320 } },
+              required: ["organizationId", "email"],
             }),
             operation("alerts.connect", {
               type: "object",
@@ -884,6 +872,8 @@ describe("devboxes invoke in a terminal", () => {
             )
           : Response.json({ organizations });
       if (pathname === "/api/commands/runners/list") return Response.json({ runners });
+      if (pathname === "/api/commands/projects/list")
+        return Response.json(noProject ? [] : projects);
       if (
         pathname === "/api/commands/projects/configure" &&
         Value.Check(commandObjectInputSchema, body) &&
@@ -1044,17 +1034,93 @@ describe("devboxes invoke in a terminal", () => {
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain('"sessionId": "session-1"');
     expect(cli.screen()).not.toContain("blueprint");
-    expect(requests).toEqual([
-      { path: "/api/commands/organizations/list", body: {} },
-      {
-        path: "/api/commands/sessions/dispatch",
-        body: {
-          organizationId: organizations[0]?.id,
-          title: "Churn report",
-          instruction: "Write this week's churn report.",
-        },
+    expect(requests.at(-1)).toEqual({
+      path: "/api/commands/sessions/dispatch",
+      body: {
+        organizationId: organizations[0]?.id,
+        title: "Churn report",
+        instruction: "Write this week's churn report.",
       },
-    ]);
+    });
+  });
+
+  it("takes the input as JSON in the command itself", async () => {
+    requests.length = 0;
+    const input = { organizationId: organizations[0]?.id, instruction: "Say it's done." };
+    const result = await runCli(
+      ["--json", "invoke", "sessions.dispatch", "--input", JSON.stringify(input)],
+      connection,
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([{ path: "/api/commands/sessions/dispatch", body: input }]);
+  });
+
+  it.each([
+    { form: "JSON", input: '{"auth":{"type":"api","key":"hunter2"}}' },
+    { form: "broken JSON", input: '{"auth":{"type":"api","key":hunter2}}' },
+  ])(
+    "takes no $form in the command itself for a command whose input can hold a secret, and neither repeats nor sends it",
+    async ({ input }) => {
+      requests.length = 0;
+      const result = await runCli(
+        ["--json", "invoke", "model-accounts.add", "--input", input],
+        connection,
+      );
+
+      expect(result.exitCode).toBe(1);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "INVALID_INPUT_SOURCE" } });
+      expect(result.stdout + result.stderr).not.toContain("hunter2");
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["malformed input", `@${malformedInput}`, "INVALID_INPUT_JSON"],
+    ["input that names a file without @", "dispatch.json", "INVALID_INPUT_JSON"],
+    ["a missing input file", `@${join(fixtureDirectory, "absent.json")}`, "INPUT_FILE_NOT_FOUND"],
+  ])("reports %s with its own error code", async (_case, input, code) => {
+    const result = await runCli(
+      ["--json", "invoke", "sessions.dispatch", "--input", input],
+      connection,
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it("takes one line, and Enter as its end, for an address, a name or a title", async () => {
+    requests.length = 0;
+    const cli = await inTerminal(["invoke", "invitations.create"], connection);
+
+    await cli.answer("Side project", "\r");
+    await cli.answer("email", "ada@example.com\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode, cli.screen()).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({
+      organizationId: organizations[0]?.id,
+      email: "ada@example.com",
+    });
+  });
+
+  it("says that there's no Project and which command creates one before it asks for the work", async () => {
+    requests.length = 0;
+    noProject = true;
+    try {
+      const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+      await cli.answer("Side project", "\r");
+      const exitCode = await cli.exited();
+      cli.kill();
+
+      expect(exitCode).toBe(1);
+      expect(cli.screen()).toContain("projects.create");
+      expect(cli.screen()).not.toContain("instruction");
+      expect(requests.map(({ path }) => path)).not.toContain("/api/commands/sessions/dispatch");
+    } finally {
+      noProject = false;
+    }
   });
 
   it("finds a listed ID by the name a person types, and keeps asking when Enter finds none", async () => {

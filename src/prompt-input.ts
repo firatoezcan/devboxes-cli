@@ -217,7 +217,7 @@ export const promptField = async (
       }),
     );
   }
-  const prompt = field.writeOnly ? password : (field.maxLength ?? 0) > 300 ? multiline : text;
+  const prompt = field.writeOnly ? password : (field.maxLength ?? 0) >= 2000 ? multiline : text;
   return answered(
     prompt({ message, validate: (value) => problem(field, value ?? ""), output: process.stderr }),
   );
@@ -313,6 +313,15 @@ export const promptCommandInput = async (
   const value = { ...given };
   if (context.connection.organizationId && value.organizationId === undefined)
     value.organizationId = context.connection.organizationId;
+  const organization = schema.properties.organizationId;
+  if (operationId === "sessions.dispatch" && organization && value.projectId === undefined) {
+    value.organizationId ??= await promptField(context, "organizationId", organization, value);
+    if ((await listed(context, "projectId", value))?.length === 0)
+      throw new CommandError(
+        "PROJECT_REQUIRED",
+        "There's no Project to start the work in. An owner or admin creates one with devboxes invoke projects.create.",
+      );
+  }
   return promptObject(context, "", schema, value, value);
 };
 

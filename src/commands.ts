@@ -417,6 +417,24 @@ export const writeOutput = (text: string) =>
     process.stdout.write(Buffer.from(text), (error) => (error ? reject(error) : resolve())),
   );
 
+const takesSecret = (field: Field): boolean =>
+  field.writeOnly === true ||
+  [
+    ...Object.values(field.properties ?? {}),
+    ...Object.values(field.patternProperties ?? {}),
+    ...(field.anyOf ?? []),
+    ...(field.items ? [field.items] : []),
+  ].some(takesSecret);
+
+export const refuseSecretInCommand = (operation: CatalogCommand, source: string) => {
+  const schema = commandInputSchema(operation);
+  if (source === "-" || source.startsWith("@") || !schema || !takesSecret(schema)) return;
+  throw new CommandError(
+    "INVALID_INPUT_SOURCE",
+    `${operation.operationId} takes a secret, so use --input @file or --input -. Keep credentials out of command arguments.`,
+  );
+};
+
 export const readCommandInput = async (source: string): Promise<JsonValue> => {
   let text: string;
   if (source === "-") {
@@ -428,19 +446,17 @@ export const readCommandInput = async (source: string): Promise<JsonValue> => {
     if (!(await file.exists()))
       throw new CommandError("INPUT_FILE_NOT_FOUND", "The --input file does not exist.");
     text = await file.text();
-  } else {
-    throw new CommandError(
-      "INVALID_INPUT_SOURCE",
-      "Use --input @file or --input -. Keep credentials out of command arguments.",
-    );
-  }
+  } else text = source;
   let unparsed = "";
   try {
     return JSON.parse(text);
   } catch (error) {
     unparsed = String(error);
   }
-  throw new CommandError("INVALID_INPUT_JSON", `The command input is not valid JSON. ${unparsed}`);
+  throw new CommandError(
+    "INVALID_INPUT_JSON",
+    `The command input is not valid JSON. ${unparsed} --input takes the JSON itself, @file for a file or - for stdin.`,
+  );
 };
 
 export const describeCommands = async (
