@@ -1057,6 +1057,22 @@ describe("devboxes invoke in a terminal", () => {
     ]);
   });
 
+  it("finds a listed ID by the name a person types, and keeps asking when Enter finds none", async () => {
+    requests.length = 0;
+    const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
+
+    await cli.answer("organizationId", "zzz\r");
+    expect(await cli.shows("Choose one."), cli.screen()).toBe(true);
+    cli.type("\x7f\x7f\x7fside\r");
+    await cli.answer("title", "Churn report\r");
+    await cli.answer("instruction", "Write this week's churn report.\r\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode, cli.screen()).toBe(0);
+    expect(requests.at(-1)?.body).toMatchObject({ organizationId: organizations[1]?.id });
+  });
+
   it("takes the fields --input sets, optional ones included, and asks in a terminal only for the required ones it leaves out", async () => {
     requests.length = 0;
     const input = join(fixtureDirectory, "dispatch-blueprint.json");
@@ -1702,7 +1718,7 @@ describe("devboxes connect", () => {
     expect(result.stderr).toStartWith("PROVIDER_REQUIRED");
   });
 
-  it("lets a person choose every provider's sign-in, by the name of what it signs in to, or API key, greys out what they can't connect, and masks the key", async () => {
+  it("lets a person choose every provider's sign-in, by the name of what it signs in to, or API key, says why they can't connect the others, and masks the key", async () => {
     reset();
     const cli = await inTerminal(connectTo(), connection);
 
@@ -1736,6 +1752,33 @@ describe("devboxes connect", () => {
       },
     ]);
     expect(await cli.opened()).toBe(false);
+  });
+
+  it("finds a provider by what the person types, and keeps asking when Enter finds none", async () => {
+    reset();
+    const cli = await inTerminal(connectTo(), connection);
+
+    await cli.answer("Connect", "zzz\r");
+    expect(await cli.shows("Choose a provider."), cli.screen()).toBe(true);
+    cli.type("\x7f\x7f\x7fanthropic\r");
+    await cli.answer("Paste the Anthropic API key", `${key}\r`);
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(accountWrites).toMatchObject([{ body: { providerId: "anthropic" } }]);
+  });
+
+  it("finds a provider's sign-in by the provider's name, also where the sign-in has another", async () => {
+    reset();
+    const cli = await inTerminal(connectTo(), connection);
+
+    await cli.answer("Connect", "openai\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode, cli.screen()).toBe(0);
+    expect(cli.screen()).toContain("https://sign-in.example/openai");
   });
 
   it("asks for the Organization among those where the person may connect a model account, leaves the model account's name to devboxes, and says the name devboxes gave it", async () => {
@@ -1780,7 +1823,7 @@ describe("devboxes connect", () => {
     );
   });
 
-  it("won't connect a greyed-out option that Enter chose", async () => {
+  it("won't connect an option the person can't connect that Enter chose", async () => {
     reset();
     manages = false;
     const cli = await inTerminal(connectTo(), connection);

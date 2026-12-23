@@ -1,4 +1,13 @@
-import { confirm, isCancel, multiline, multiselect, password, select, text } from "@clack/prompts";
+import {
+  autocomplete,
+  confirm,
+  isCancel,
+  multiline,
+  multiselect,
+  password,
+  select,
+  text,
+} from "@clack/prompts";
 import type { JsonValue } from "@devboxes/protocol/json";
 import { describeErrors } from "@devboxes/protocol/validation-errors";
 import Type from "typebox";
@@ -196,13 +205,14 @@ export const promptField = async (
   const choices = await listed(context, name, scope);
   if (choices?.length) {
     return answered(
-      select({
+      autocomplete({
         message,
         options: choices.map((choice) => ({
           value: choice.id,
           label: choice.name ?? choice.title ?? choice.label ?? choice.email ?? choice.id,
           hint: choice.id,
         })),
+        validate: (id) => (id ? undefined : "Choose one."),
         output: process.stderr,
       }),
     );

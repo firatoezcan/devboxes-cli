@@ -1,4 +1,4 @@
-import { password, select } from "@clack/prompts";
+import { autocomplete, password } from "@clack/prompts";
 import type { JsonValue } from "@devboxes/protocol/json";
 import { Option, type Command } from "commander";
 import Type from "typebox";
@@ -269,7 +269,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
           "Name the provider to connect: devboxes connect <providerId>.",
         );
       return answered(
-        select({
+        autocomplete({
           message: "Connect",
           options: providers.flatMap((provider) =>
             [
@@ -284,11 +284,14 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
               ...(provider.apiKey ? [{ signIn: false, label: `${provider.name} API key` }] : []),
             ].map(({ signIn, label }) => ({
               value: { provider, signIn },
-              label,
-              disabled: provider.unavailable !== null,
-              hint: provider.unavailable ?? undefined,
+              label: provider.unavailable === null ? label : `${label}: ${provider.unavailable}`,
             })),
           ),
+          filter: (search, { label, value: { provider } }) =>
+            [label, provider.name, provider.id].some((words) =>
+              words.toLowerCase().includes(search.toLowerCase()),
+            ),
+          validate: (choice) => (choice ? undefined : "Choose a provider."),
           output: process.stderr,
         }),
       );
