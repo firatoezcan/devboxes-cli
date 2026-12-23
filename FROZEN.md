@@ -196,6 +196,14 @@ itself non-dumpable (`PR_SET_DUMPABLE`) before importing the native execution
 module, so the agent's processes, which its launcher runs at uid 1001, cannot
 read its environment, memory or file descriptors.
 
+In a managed actor the executor starts a third launcher before it drops. It
+stays root and runs the commands of the agent's `devboxes_change_system`. It is
+plain root in the actor, so the agent can reach the executor and Claude Code of
+its own Task through it, and what they hold, which is stand-ins. A Runner's
+container has no such launcher, and its agent no such tool, because its executor
+holds the Organization's real model credential
+(DEC-agent-changes-system-with-a-reason).
+
 Admission records a Run's secret bindings, each host-bound secret's key, hosts
 and `swapIn` without its value, in the Run's snapshot. The worker's policy, the
 payload and the proxy's routes read that record, and the payload and
