@@ -228,10 +228,7 @@ of its refresh token. OpenCode refreshes within five minutes of expiry, so it
 sends no refresh while the API's refresh succeeds. When the provider's token
 endpoint fails into those last five minutes, OpenCode sends the stand-in, the
 provider refuses it, and the model request fails, as it did when the Task
-refreshed itself. A System Session's Task holds stand-ins with no expiry
-(`expires` 0), which the executor hands OpenCode as the largest safe integer,
-so OpenCode never refreshes them; only `/proxy/swaps` reads and refreshes the
-system model's credential. A GitHub Copilot sign-in keeps its
+refreshed itself. A GitHub Copilot sign-in keeps its
 token, which OpenCode sends as its bearer token and which doesn't expire.
 
 On managed capacity, the payload and `model-accounts/runtime-read` give the
@@ -252,8 +249,7 @@ that are a running managed Task's own, for its current attempt, from that
 Task's `executionTasks.nodeAddress`, and only those bound there:
 
 - a secret bound there;
-- the model credential on 443 to the model's hosts, the system model's for a
-  System Session's Task;
+- the model credential on 443 to the model's hosts;
 - a Run token on 443 to the devboxes API's host.
 
 Once a stand-in proves its Task, the API also answers, to mask, every value of
