@@ -448,5 +448,6 @@ the archive is registered and refuses a larger declared archive with
 Every tool cache failure, including an API without these routes, becomes part
 of a notice and never fails the Run. The restore notice is a section of the
 Run's first prompt, after its instruction, so it never takes a model turn of its
-own; the save notice follows the save. `verify:workspace-image`
+own; the save notice follows the save. A Session's transcript leaves both out,
+and its events keep them. `verify:workspace-image`
 proves the restore, the save after the checkpoint, and a SIGTERM during a save.
