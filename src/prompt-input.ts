@@ -241,7 +241,7 @@ export const requireOrganization = (interactive: boolean, named: string | undefi
   if (!interactive && named === undefined)
     throw new CommandError(
       "ORGANIZATION_REQUIRED",
-      "Name the Organization with --organization <id>, or run the command in a terminal to choose one.",
+      "Pass --organization <id>, or run the command in a terminal to choose.",
     );
 };
 
@@ -268,7 +268,7 @@ export const chooseOrganization = async (
     if (!organization)
       throw new CommandError(
         "ORGANIZATION_NOT_FOUND",
-        `devboxes can't find an Organization with the ID ${named} that you belong to.`,
+        `You aren't a member of ${named}. devboxes invoke organizations.list shows where you are one.`,
       );
     return organization;
   }
@@ -278,19 +278,19 @@ export const chooseOrganization = async (
   if (context.connection.delegation && contract.delegable === undefined)
     throw new CommandError(
       "ORGANIZATION_REQUIRED",
-      "devboxes can't list your Organizations with a delegation token. Name the Organization with --organization <id>.",
+      "A delegation token can't list where you're a member. Name one with --organization <id>.",
     );
   const belongs = await listed();
   if (belongs.length === 0)
     throw new CommandError(
       "ORGANIZATION_NOT_FOUND",
-      "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.",
+      "You aren't a member anywhere yet. Create a team with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.",
     );
   const allowed = belongs.filter((entry) => contract.roles.includes(entry.role));
   if (allowed.length === 0)
     throw new CommandError(
       "ORGANIZATION_NOT_FOUND",
-      `devboxes can't find an Organization where you can ${deed}. Only an Organization's ${contract.roles.join(" or ")} can ${deed}.`,
+      `Your role doesn't let you ${deed}. It takes the role ${contract.roles.join(" or ")}.`,
     );
   return answered(
     select({

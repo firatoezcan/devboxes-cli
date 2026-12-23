@@ -1971,7 +1971,7 @@ describe("devboxes connect", () => {
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain(
-      "ORGANIZATION_REQUIRED: devboxes can't list your Organizations with a delegation token. Name the Organization with --organization <id>.",
+      "ORGANIZATION_REQUIRED: A delegation token can't list where you're a member. Name one with --organization <id>.",
     );
   });
 
@@ -2065,7 +2065,7 @@ describe("devboxes runner add", () => {
     const { tokenFile, env } = await runnerEnvironment();
     const cli = await inTerminal(["runner", "add"], env);
 
-    expect(await cli.shows("Which Organization should run work on this Runner?")).toBe(true);
+    expect(await cli.shows("Whose work should this Runner run?")).toBe(true);
     await cli.answer("Side project", "\x1b[B\r");
     await cli.answer("Start this Runner now?", "\x1b[C\r");
     const exitCode = await cli.exited();
@@ -2134,7 +2134,7 @@ describe("devboxes runner add", () => {
       cli.kill();
 
       const said =
-        "You don't belong to an Organization yet. Create one with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.";
+        "You aren't a member anywhere yet. Create a team with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.";
       expect({ exitCode, said: cli.screen().replace(/\s/g, "") }).toEqual({
         exitCode: 1,
         said: expect.stringContaining(said.replace(/\s/g, "")),

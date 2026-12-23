@@ -191,7 +191,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
   const connect = program
     .command("connect")
     .description(
-      "Connect a model account to an Organization, either by signing in with the model provider or, with --api-key, by entering an API key. Without --account, this creates a new model account. With --account, the new sign-in or key replaces that existing account's credential, and devboxes takes the provider from the account.",
+      "Connect a model account, either by signing in with the model provider or, with --api-key, by entering an API key. Without --account, this creates a new model account. With --account, the new sign-in or key replaces that existing account's credential, and devboxes takes the provider from the account.",
     )
     .argument(
       "[providerId]",
@@ -230,7 +230,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
           { connection, description: await describeCommands(connection) },
           "model-accounts.add",
           {
-            question: "Which Organization gets the model account?",
+            question: "Where does the model account go?",
             deed: "connect a model account",
           },
         )

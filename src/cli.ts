@@ -26,7 +26,7 @@ export const createDevboxesCommand = () => {
   const program = new Command()
     .name("devboxes")
     .description(
-      "The devboxes command-line tool. Use it to sign in, to find your Organization's application commands and run them from a terminal, and to run a computer as a Runner.",
+      "The devboxes command-line tool. Use it to sign in, to find devboxes' commands and run them from a terminal, and to run a computer as a Runner.",
     )
     .version(cliVersion, "-V, --version", "Print the version number and exit.")
     .showHelpAfterError()

@@ -113,7 +113,7 @@ export const addRunnerCommands = (program: Command) => {
   const runner = program
     .command("runner")
     .description(
-      "Run this computer as a Runner, a machine of your own that runs your Organization's work instead of devboxes' managed machines. Register it with devboxes runner add or in the dashboard, then start it with devboxes runner listen.",
+      "Run this computer as a Runner, a machine of your own that runs your work instead of devboxes' managed machines. Register it with devboxes runner add or in the dashboard, then start it with devboxes runner listen.",
     );
   const command = runner
     .command("listen")
@@ -157,7 +157,7 @@ export const addRunnerCommands = (program: Command) => {
   const add = runner
     .command("add")
     .description(
-      "Register this computer as a Runner for an Organization's work. It saves the Runner's key as devboxes/runner/token in the config folder, where devboxes runner listen will find it. Because it calls runners.add, you need to be an owner or admin of the Organization and to have signed in within the last 5 minutes.",
+      "Register this computer as a Runner. It saves the Runner's key as devboxes/runner/token in the config folder, where devboxes runner listen will find it. Because it calls runners.add, you need to be an owner or admin and to have signed in within the last 5 minutes.",
     )
     .option(
       "--organization <id>",
@@ -190,7 +190,7 @@ export const addRunnerCommands = (program: Command) => {
     const organization = await chooseOrganization(
       { connection, description },
       "runners.add",
-      { question: "Which Organization should run work on this Runner?", deed: "add a Runner" },
+      { question: "Whose work should this Runner run?", deed: "add a Runner" },
       options.organization,
     );
     const { runner: added, token } = parseResponse(
