@@ -52,7 +52,7 @@ export const createDevboxesCommand = () => {
     )
     .option("--json", "Write results and errors as machine-readable JSON.");
 
-  addRunnerCommands(program);
+  addRunnerCommands(program, logInAgain);
   addAccountCommands(program, logInAgain);
   addAuthenticationCommands(program);
   program.action(() => program.outputHelp());

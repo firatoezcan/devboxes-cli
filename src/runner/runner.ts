@@ -17,7 +17,7 @@ import {
   requestJson,
   writeOutput,
 } from "../commands";
-import { loadAccountContext, loadCommandConnection } from "../connection";
+import { loadAccountContext, loadCommandConnection, type LogIn } from "../connection";
 import { answered, chooseOrganization, requireOrganization } from "../prompt-input";
 import { listen } from "./listen";
 
@@ -109,7 +109,7 @@ const positiveNumber = (value: string) => {
   return number;
 };
 
-export const addRunnerCommands = (program: Command) => {
+export const addRunnerCommands = (program: Command, logIn: LogIn) => {
   const runner = program
     .command("runner")
     .description(
@@ -157,7 +157,7 @@ export const addRunnerCommands = (program: Command) => {
   const add = runner
     .command("add")
     .description(
-      "Register this computer as a Runner. It saves the Runner's key as devboxes/runner/token in the config folder, where devboxes runner listen will find it. You need to be an owner or admin.",
+      "Register this computer as a Runner. It saves the Runner's key as devboxes/runner/token in the config folder, where devboxes runner listen will find it. You need to be an owner or admin and to have signed in within the last 5 minutes; in a terminal, devboxes asks you to sign in again if you haven't.",
     )
     .option(
       "--organization <id>",
@@ -175,7 +175,7 @@ export const addRunnerCommands = (program: Command) => {
     const tokenFile = savedTokenFile();
     const interactive = asksInTerminal(options.json);
     requireOrganization(interactive, options.organization);
-    const connection = await loadCommandConnection(options);
+    const connection = await loadCommandConnection(options, logIn);
     if (await Bun.file(tokenFile).exists()) {
       if (await keyWorks(connection.origin, (await Bun.file(tokenFile).text()).trim()))
         throw new CommandError(

@@ -3907,30 +3907,46 @@ describe("devboxes after a refusal for an old sign-in", () => {
       const { pathname } = new URL(request.url);
       if (pathname === "/api/openapi/json")
         return Response.json(
-          catalog({
-            operationId: "organizations.update",
-            summary: "Change the Organization's settings",
-            "x-devboxes": {
-              effect: "write",
-              elevated: "access",
-              roles: ["owner", "admin"],
-              authority: "Organization owner or admin",
+          catalog(
+            {
+              operationId: "organizations.list",
+              "x-devboxes": { effect: "read", roles: [], authority: "Current account session" },
             },
-            requestBody: {
-              content: {
-                "application/json": {
-                  schema: {
-                    type: "object",
-                    properties: {
-                      organizationId: { type: "string" },
-                      name: { type: "string" },
+            {
+              operationId: "runners.add",
+              "x-devboxes": {
+                effect: "write",
+                elevated: "credential",
+                roles: ["owner", "admin"],
+                authority: "Organization owner or admin",
+                delegable: false,
+              },
+            },
+            {
+              operationId: "organizations.update",
+              summary: "Change the Organization's settings",
+              "x-devboxes": {
+                effect: "write",
+                elevated: "access",
+                roles: ["owner", "admin"],
+                authority: "Organization owner or admin",
+              },
+              requestBody: {
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      properties: {
+                        organizationId: { type: "string" },
+                        name: { type: "string" },
+                      },
+                      required: ["organizationId", "name"],
                     },
-                    required: ["organizationId", "name"],
                   },
                 },
               },
             },
-          }),
+          ),
         );
       const authorization = request.headers.get("authorization");
       requests.push(`${pathname} ${authorization}`);
@@ -3949,6 +3965,15 @@ describe("devboxes after a refusal for an old sign-in", () => {
           { headers: { "set-auth-token": token } },
         );
       }
+      if (pathname === "/api/commands/organizations/list")
+        return Response.json({
+          organizations: [{ id: "organization", name: "Workshop", role: "owner" }],
+        });
+      if (authorization === "Bearer fresh-session" && pathname === "/api/commands/runners/add")
+        return Response.json(
+          { runner: { id: "runner-1", name: "build-server" }, token: "devboxes_runner_added" },
+          { status: 201 },
+        );
       return authorization === "Bearer fresh-session"
         ? Response.json({ id: "organization" })
         : Response.json(
@@ -3999,6 +4024,32 @@ describe("devboxes after a refusal for an old sign-in", () => {
       "/api/commands/account/inspect Bearer fresh-session",
       "/api/commands/organizations/update Bearer fresh-session",
     ]);
+  });
+
+  it("signs the person in again in a terminal that adds this computer as a Runner, and then adds it", async () => {
+    requests.length = 0;
+    const config = await staleAccount("stale-runner.json");
+    const home = await mkdtemp(join(fixtureDirectory, "stale-runner-"));
+    const cli = await inTerminal(
+      ["--config", config, "runner", "add", "--organization", "organization"],
+      { XDG_CONFIG_HOME: home },
+    );
+
+    await cli.answer("Sign in with", "\x1b[B\x1b[B\r");
+    await cli.answer("Email", "owner@example.com\r");
+    await cli.answer("Code sent to owner@example.com", "123456\r");
+    await cli.answer("Start this Runner now?", "\x1b[C\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(requests.filter((sent) => sent.includes("runners/add"))).toEqual([
+      "/api/commands/runners/add Bearer stale-session",
+      "/api/commands/runners/add Bearer fresh-session",
+    ]);
+    expect((await Bun.file(join(home, "devboxes", "runner", "token")).text()).trim()).toBe(
+      "devboxes_runner_added",
+    );
   });
 
   it("doesn't send the change again when the person signs in as another account", async () => {
