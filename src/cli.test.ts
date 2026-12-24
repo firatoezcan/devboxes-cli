@@ -2878,12 +2878,11 @@ describe("devboxes runner listen", () => {
             ? Response.json(
                 {
                   error: {
-                    code: "EXECUTOR_CLOCK_INVALID",
-                    message:
-                      "Docker timestamps must describe this executor's observed lifetime or absence.",
+                    code: "EXECUTOR_IDENTITY_CONFLICT",
+                    message: "A different executor already owns this Task.",
                   },
                 },
-                { status: 400 },
+                { status: 409 },
               )
             : Response.json({ status: "succeeded" });
         }
@@ -2902,7 +2901,7 @@ describe("devboxes runner listen", () => {
     expect({
       reported: reports.slice(0, 2).map(({ taskId, observation }) => ({ taskId, observation })),
       refusal: runner.output.stderr.includes(
-        `The report about Task ${refused} was refused: EXECUTOR_CLOCK_INVALID (HTTP 400)`,
+        `The report about Task ${refused} was refused: EXECUTOR_IDENTITY_CONFLICT (HTTP 409)`,
       ),
     }).toEqual({
       reported: [
@@ -2924,7 +2923,6 @@ describe("devboxes runner listen", () => {
       Status: state,
       Running: false,
       StartedAt: state === "exited" ? "2026-11-04T10:00:00Z" : "0001-01-01T00:00:00Z",
-      FinishedAt: state === "exited" ? "2026-11-04T10:05:00Z" : "0001-01-01T00:00:00Z",
     },
   });
   const assigned = (id: string, status: string) => ({

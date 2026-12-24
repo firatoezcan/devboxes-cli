@@ -350,7 +350,6 @@ export const listen = async (options: {
             executorId: task.executorId,
             containerId: task.containerId,
             observation: "absent",
-            observedAt: new Date().toISOString(),
           }).catch(refusedReport(task.id));
           if (result && hasEnded(result.status)) {
             if (!hasEnded(task.status)) console.info(`Task ${task.id} ended as ${result.status}.`);
@@ -377,14 +376,9 @@ export const listen = async (options: {
           taskId: task.id,
           executorId: containerExecutorId(executor),
           containerId: executor.Id,
-          ...(executor.State.Running
-            ? { observation: "running", startedAt: executor.State.StartedAt }
-            : {
-                observation: "stopped",
-                startedAt: executor.State.StartedAt,
-                stoppedAt: executor.State.FinishedAt,
-                ...(reason && { reason }),
-              }),
+          observation: executor.State.Running ? "running" : "stopped",
+          startedAt: executor.State.StartedAt,
+          ...(reason && { reason }),
         }).catch(refusedReport(task.id));
         if (!result || !knows(task.id, result.status)) continue;
         const container = runtime.docker.getContainer(executor.Id);
