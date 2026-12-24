@@ -398,7 +398,8 @@ that publish no usage.
 
 The executor also turns off configured providers. A configuration cannot name a
 provider package or send the provider credential to another endpoint. The
-payload's model catalog defines the provider. A dependency patch removes
+payload's model catalog defines the provider. The executor loads only provider
+packages that OpenCode brings along and fetches none. A dependency patch removes
 OpenCode's `{file:...}` expansion, so a configuration cannot copy a file's
 contents into a value. `{env:...}` reads the executor's sanitized environment.
 At the start of a Run, the executor names in the Session each configured
