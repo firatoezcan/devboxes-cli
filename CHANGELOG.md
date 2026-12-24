@@ -1,5 +1,12 @@
 # devboxes
 
+## 0.22.1
+
+### Patch Changes
+
+- 1e4ab4c: `devboxes connect` lists the browser sign-ins first: Claude, ChatGPT, GitHub Copilot and Grok. The API keys follow.
+- The sign-in you're on in `devboxes connect` shows which plans it takes. For ChatGPT, it also says that stronger models need Plus or higher.
+
 ## 0.22.0
 
 ### Minor Changes
