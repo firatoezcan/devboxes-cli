@@ -165,8 +165,12 @@ const inTerminal = async (args: string[], env: Record<string, string>) => {
 };
 
 describe("devboxes entrypoint", () => {
-  it("prints help instead of listening when invoked without a subcommand", async () => {
-    const result = await runCli([]);
+  it.each([
+    ["nothing", []],
+    ["only --json", ["--json"]],
+    ["only --api", ["--api", "https://api.example.com"]],
+  ])("prints help when invoked with %s", async (_case, args) => {
+    const result = await runCli(args);
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Usage: devboxes");
@@ -192,6 +196,23 @@ describe("devboxes entrypoint", () => {
     expect(JSON.parse(result.stderr)).toMatchObject({
       error: { code: "INVALID_USAGE", message: expect.any(String) },
     });
+  });
+
+  it.each([
+    [
+      "an option's invalid value",
+      ["runner", "listen", "--cpus", "all"],
+      "error: option '--cpus <count>' argument 'all' is invalid. Give a number above 0.\n",
+    ],
+    [
+      "an unknown command",
+      ["runer", "listen", "--cpus", "4"],
+      "error: unknown command 'runer'\n(Did you mean runner?)\n",
+    ],
+  ])("answers %s with the error alone", async (_case, args, said) => {
+    const { exitCode, stdout, stderr } = await runCli(args);
+
+    expect({ exitCode, stdout, stderr }).toEqual({ exitCode: 1, stdout: "", stderr: said });
   });
 
   it.each([
@@ -2422,17 +2443,21 @@ describe("devboxes runner listen", () => {
         cwd: join(import.meta.dir, ".."),
         env: { ...process.env, ...fixtureDocker, ...env },
         stdin: "ignore",
-        stdout: "ignore",
+        stdout: "pipe",
         stderr: "pipe",
       },
     );
-    const output = { stderr: "" };
-    const reading = listener.stderr.pipeThrough(new TextDecoderStream()).pipeTo(
-      new WritableStream({
-        write: (chunk) => {
-          output.stderr += chunk;
-        },
-      }),
+    const output = { stdout: "", stderr: "" };
+    const reading = Promise.all(
+      (["stdout", "stderr"] as const).map((name) =>
+        listener[name].pipeThrough(new TextDecoderStream()).pipeTo(
+          new WritableStream({
+            write: (chunk) => {
+              output[name] += chunk;
+            },
+          }),
+        ),
+      ),
     );
     return {
       listener,
@@ -2514,6 +2539,171 @@ describe("devboxes runner listen", () => {
     } finally {
       await Promise.all([serverErrorApi.server.stop(true), lateNotFoundApi.server.stop(true)]);
     }
+  }, 30_000);
+
+  it("says it's online once devboxes answers, and again only after an outage", async () => {
+    let answered = 0;
+    let down = false;
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        if (down) {
+          down = false;
+          return Response.json(
+            { error: { code: "SERVICE_UNAVAILABLE", message: "The API is restarting." } },
+            { status: 503 },
+          );
+        }
+        if (new URL(request.url).pathname.endsWith("/assignments"))
+          return Response.json({ tasks: [] });
+        answered += 1;
+        return Response.json({ task: null, executor: null, wakeAt: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    const looked = (times: number) =>
+      until(() => answered >= times || runner.listener.exitCode !== null);
+    await looked(1);
+    await Bun.sleep(200);
+    runner.wake();
+    await looked(2);
+    await Bun.sleep(200);
+    const online = runner.output.stdout;
+    down = true;
+    runner.wake();
+    await looked(3);
+    await Bun.sleep(200);
+
+    expect([online, runner.output.stdout]).toEqual([
+      "This Runner is online.\n",
+      "This Runner is online.\nThis Runner is online.\n",
+    ]);
+  }, 60_000);
+
+  it("reports and removes a container that finished before the stop, and lets go of the Runner without calling its Task running", async () => {
+    const taskId = crypto.randomUUID();
+    const calls: string[] = [];
+    let claims = 0;
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks:
+              containers.has(`devboxes-task-${taskId}`) && !calls.includes("stopped")
+                ? [assigned(taskId, "succeeded")]
+                : [],
+          });
+        if (path === "reconcile") {
+          calls.push(((await request.json()) as { observation: string }).observation);
+          return Response.json({ status: "succeeded" });
+        }
+        if (path === "release") {
+          const released = calls.includes("stopped");
+          calls.push("release");
+          return Response.json(
+            released
+              ? { released }
+              : { released, heldUntil: new Date(Date.now() + 600_000).toISOString() },
+          );
+        }
+        claims += 1;
+        return Response.json({ task: null, executor: null, wakeAt: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(() => claims > 0 || runner.listener.exitCode !== null);
+    await Bun.sleep(200);
+    containers.set(`devboxes-task-${taskId}`, executor(taskId, "exited"));
+    runner.listener.kill("SIGINT");
+    const exitCode = await runner.listener.exited;
+    containers.delete(`devboxes-task-${taskId}`);
+
+    expect({
+      exitCode,
+      calls,
+      removed: containerChanges.filter((change) => change.includes(taskId)),
+      said: runner.output.stdout,
+    }).toEqual({
+      exitCode: 0,
+      calls: ["stopped", "release"],
+      removed: [`DELETE /containers/devboxes-task-${taskId}`],
+      said: `This Runner is online.\nTask ${taskId} ended as succeeded.\n`,
+    });
+  }, 30_000);
+
+  it("says each Task's end once, and at a stop until when a running Task holds the Runner, in the computer's own time", async () => {
+    const ended = crypto.randomUUID();
+    containers.set(`devboxes-task-${ended}`, executor(ended, "exited"));
+    const observations: string[] = [];
+    let claims = 0;
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks: observations.includes("absent") ? [] : [assigned(ended, "succeeded")],
+          });
+        if (path === "reconcile") {
+          observations.push(((await request.json()) as { observation: string }).observation);
+          containers.delete(`devboxes-task-${ended}`);
+          return Response.json({ status: "succeeded" });
+        }
+        if (path === "release")
+          return Response.json({ released: false, heldUntil: "2026-12-24T18:47:28.990Z" });
+        claims += 1;
+        return Response.json({ task: null, executor: null, wakeAt: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin, { TZ: "Europe/Berlin" });
+    await until(() => claims > 0 || runner.listener.exitCode !== null);
+    await Bun.sleep(200);
+    runner.wake();
+    await until(() => observations.includes("absent") || runner.listener.exitCode !== null);
+    runner.listener.kill("SIGINT");
+    await runner.listener.exited;
+
+    expect({ observations, said: runner.output.stdout }).toEqual({
+      observations: ["stopped", "absent"],
+      said: [
+        `Task ${ended} ended as succeeded.`,
+        "This Runner is online.",
+        "Tasks still run on this machine, so the Runner stays held until 19:47. Run devboxes runner listen here again to finish them.",
+        "",
+      ].join("\n"),
+    });
+  }, 30_000);
+
+  it("ends when another listener holds its Runner, and says until when in the computer's own time", async () => {
+    const heldUntil = "2026-12-24T18:47:28.990Z";
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        Response.json(
+          {
+            error: {
+              code: "RUNNER_LISTENING_ELSEWHERE",
+              message: `Another devboxes runner listen holds this Runner. Stop that listener, or wait until ${heldUntil}, when its hold lapses, then run devboxes runner listen again.`,
+              details: { heldUntil },
+            },
+          },
+          { status: 409 },
+        ),
+    });
+    await using runner = await spawnListener(api.url.origin, { TZ: "Europe/Berlin" });
+    const exitCode = await runner.listener.exited;
+    await until(() => runner.output.stderr.includes("\n"));
+
+    expect({ exitCode, said: runner.output.stderr.split("\n")[0] }).toEqual({
+      exitCode: 1,
+      said: "RUNNER_LISTENING_ELSEWHERE (HTTP 409): Another devboxes runner listen holds this Runner. Stop that listener, or wait until 19:47, when its hold lapses, then run devboxes runner listen again.",
+    });
   }, 30_000);
 
   it("says why it lost the API's wake stream, once, and keeps asking for work", async () => {

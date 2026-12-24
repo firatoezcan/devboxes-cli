@@ -32,6 +32,7 @@ import Value from "typebox/value";
 import {
   CommandError,
   installCurrentCli,
+  localTime,
   parseResponse,
   readServerEvents,
   requestJson,
@@ -231,6 +232,7 @@ export const listen = async (options: {
       );
     leftAlone.set(taskId, unknown);
   };
+  const hasEnded = (status: string) => (endedRunStatuses as readonly string[]).includes(status);
   const knows = (taskId: string, status: string) => {
     if ((runStatuses as readonly string[]).includes(status)) return true;
     leaveAlone(taskId, `the Run status ${status}`);
@@ -337,7 +339,6 @@ export const listen = async (options: {
       const assignments = await api("assignments", {});
       connected = true;
       for (const task of assignments.tasks) {
-        if (stopping) break;
         if (starting.has(task.id) || !knows(task.id, task.status)) continue;
         const executor = task.containerId
           ? await runtime.inspect(task.containerId)
@@ -351,9 +352,9 @@ export const listen = async (options: {
             observation: "absent",
             observedAt: new Date().toISOString(),
           }).catch(refusedReport(task.id));
-          if (result && (endedRunStatuses as readonly string[]).includes(result.status))
-            console.info(`Task ${task.id} ended as ${result.status}; its executor is absent.`);
-          else if (result)
+          if (result && hasEnded(result.status)) {
+            if (!hasEnded(task.status)) console.info(`Task ${task.id} ended as ${result.status}.`);
+          } else if (result)
             console.info(
               `Task ${task.id}'s executor is absent; it starts again in a new container.`,
             );
@@ -387,7 +388,7 @@ export const listen = async (options: {
         }).catch(refusedReport(task.id));
         if (!result || !knows(task.id, result.status)) continue;
         const container = runtime.docker.getContainer(executor.Id);
-        if ((endedRunStatuses as readonly string[]).includes(result.status)) {
+        if (hasEnded(result.status)) {
           if (executor.State.Running) continue;
           await container.remove({ v: true });
           await rm(join(directory, task.id), { recursive: true, force: true });
@@ -404,7 +405,6 @@ export const listen = async (options: {
       }
       const assigned = new Set(assignments.tasks.map(({ id }) => id));
       for (const left of await runtime.runnerContainers(await runnerId())) {
-        if (stopping) break;
         if (assigned.has(left.taskId) || startedBefore.has(left.taskId)) continue;
         await runtime.docker.getContainer(left.id).remove({ v: true, force: true });
         await rm(join(directory, left.taskId), { recursive: true, force: true });
@@ -539,17 +539,21 @@ export const listen = async (options: {
     }
   };
   let unreadable: string | null = null;
+  let online = false;
   void follow("the API's wake stream", readEvents);
   void follow("Docker's container events", readDockerEvents);
   try {
-    while (!stopping) {
+    for (let last = false; !last;) {
       if (!asked)
         await new Promise<void>((roused) => {
           rouse = roused;
         });
       asked = false;
-      if (stopping) break;
+      last = stopping;
       const failure = await look();
+      if (stopping) continue;
+      if (!failure && !online) console.info("This Runner is online.");
+      online = !failure;
       failures = failure ? failures + 1 : starting.size > 0 ? failures : 0;
       const logged = unreadable;
       unreadable = failure?.code === "INVALID_RESPONSE" ? failure.message : null;
@@ -573,7 +577,7 @@ export const listen = async (options: {
       });
       if (release && !release.released)
         console.info(
-          `Tasks still run on this machine, so the Runner stays held until ${release.heldUntil}. Run devboxes runner listen here again to finish them.`,
+          `Tasks still run on this machine, so the Runner stays held until ${localTime(release.heldUntil)}. Run devboxes runner listen here again to finish them.`,
         );
     }
   }

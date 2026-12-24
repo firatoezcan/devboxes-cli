@@ -123,6 +123,11 @@ const pausedAccounts = Type.Object({
   accounts: Type.Optional(Type.Array(namedAccount)),
 });
 
+const heldRunner = Type.Object({ heldUntil: Type.String({ format: "date-time" }) });
+
+export const localTime = (at: string) =>
+  new Date(at).toLocaleTimeString("en-GB", { timeStyle: "short" });
+
 export class CommandError extends Error {
   constructor(
     readonly code: string,
@@ -169,10 +174,13 @@ export class CommandError extends Error {
       ...(this.options.status === undefined ? [] : [`HTTP ${this.options.status}`]),
       ...(this.retryable ? ["retryable"] : []),
     ];
-    const lines = [
-      `${this.code}${qualifiers.length ? ` (${qualifiers.join(", ")})` : ""}: ${this.message}`,
-    ];
     const { details } = this.options;
+    const message = Value.Check(heldRunner, details)
+      ? this.message.replace(details.heldUntil, localTime(details.heldUntil))
+      : this.message;
+    const lines = [
+      `${this.code}${qualifiers.length ? ` (${qualifiers.join(", ")})` : ""}: ${message}`,
+    ];
     if (this.code === "MODEL_ACCOUNT_PAUSED" && Value.Check(pausedAccounts, details)) {
       const named = ({ accountId, label }: Static<typeof namedAccount>) =>
         `${label} (${accountId})`;
