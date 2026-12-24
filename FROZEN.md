@@ -356,6 +356,11 @@ branch's open pull request or opens one with the Session's title. A failed
 request to GitHub there records nothing and does not fail the node, so the next
 such Run tries again.
 
+When the publish node starts and the final report publishes, `/nodes` carries
+the report's `pullRequestText`. `/repository` answers with the open pull
+request's text under the same name, or null when there is none or when someone
+other than devboxes wrote on it.
+
 Every `/nodes` answer carries `pullRequest`: the number of the pull request
 that the Run's publication recorded, or null. Once the publish node succeeds,
 the executor names that pull request in the context of every later agent turn,
