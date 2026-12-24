@@ -239,6 +239,7 @@ export class DockerOpencodeTaskRuntime {
       User: `${containerAgentUid}:${containerSharedGid}`,
       Entrypoint: ["/usr/local/bin/devboxes-executor"],
       Cmd: [
+        "--no-install",
         "--eval",
         "await fetch(process.env.PROBE_URL, { signal: AbortSignal.timeout(10_000) })",
       ],

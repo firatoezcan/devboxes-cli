@@ -88,7 +88,7 @@ await symlink(
 const scoped = { DEVBOXES_API_URL: "https://api.example.com", DEVBOXES_TOKEN: "scoped" };
 const unusedOrigin = "http://127.0.0.1:9";
 const listen = ["--json", "--api", "https://api.example.com", "runner", "listen"];
-const everyRole = ["owner", "admin", "member", "reviewer"];
+const everyRole = ["owner", "admin", "member"];
 
 const catalog = <Operation extends { operationId: string }>(...operations: Operation[]) => ({
   openapi: "3.0.3",
@@ -1495,6 +1495,7 @@ describe("devboxes connect", () => {
             name: "OpenAI",
             deviceFlow: true,
             apiKey: true,
+            plans: "Any plan. Stronger models need Plus or higher.",
             signInName: "ChatGPT",
             unavailable,
           },
@@ -1503,6 +1504,7 @@ describe("devboxes connect", () => {
             name: "Claude subscription",
             deviceFlow: true,
             apiKey: false,
+            plans: "Pro, Max, Team or Enterprise",
             signInName: "Claude",
             unavailable,
           },
@@ -1511,6 +1513,7 @@ describe("devboxes connect", () => {
             name: "Anthropic",
             deviceFlow: false,
             apiKey: true,
+            plans: null,
             signInName: null,
             unavailable,
           },
@@ -1519,6 +1522,7 @@ describe("devboxes connect", () => {
             name: "xAI",
             deviceFlow: true,
             apiKey: true,
+            plans: "SuperGrok",
             signInName: "Grok",
             unavailable: managersOnly,
           },
@@ -1527,6 +1531,7 @@ describe("devboxes connect", () => {
             name: "Local",
             deviceFlow: false,
             apiKey: false,
+            plans: null,
             signInName: null,
             unavailable,
           },
@@ -1535,6 +1540,7 @@ describe("devboxes connect", () => {
             name: "Handler",
             deviceFlow: true,
             apiKey: false,
+            plans: "Any plan",
             signInName: "Handler",
             unavailable,
           },
@@ -1874,7 +1880,7 @@ describe("devboxes connect", () => {
     reset();
     const cli = await inTerminal(connectTo(), connection);
 
-    await cli.answer("xAI API key", "\x1b[B\r");
+    await cli.answer("xAI API key", `${"\x1b[B".repeat(4)}\r`);
     await cli.answer("Paste the OpenAI API key", `${key}\r`);
     const exitCode = await cli.exited();
     cli.kill();
@@ -1904,6 +1910,40 @@ describe("devboxes connect", () => {
       },
     ]);
     expect(await cli.opened()).toBe(false);
+  });
+
+  it("lists the sign-ins before the API keys, in the order the API gives, and says which plans the selected one takes, and none beside an API key", async () => {
+    reset();
+    const cli = await inTerminal(connectTo(), connection);
+    const selected = () =>
+      Bun.stripANSI(cli.screen())
+        .split(/\r?\n/)
+        .filter((line) => line.includes("●"))
+        .at(-1)
+        ?.replace(/^.*●/, "●")
+        .trimEnd();
+
+    const rows = [];
+    for (const label of [
+      "ChatGPT (browser sign-in)",
+      "Claude (browser sign-in)",
+      "Grok (browser sign-in)",
+      "Handler (browser sign-in)",
+      "OpenAI API key",
+    ]) {
+      for (let tick = 0; tick < 200 && !selected()?.includes(label); tick++) await Bun.sleep(25);
+      rows.push(selected());
+      cli.type("\x1b[B");
+    }
+    cli.kill();
+
+    expect(rows).toEqual([
+      "● ChatGPT (browser sign-in) (Any plan. Stronger models need Plus or higher.)",
+      "● Claude (browser sign-in) (Pro, Max, Team or Enterprise)",
+      expect.stringMatching(/^● Grok \(browser sign-in\)/),
+      "● Handler (browser sign-in) (Any plan)",
+      "● OpenAI API key",
+    ]);
   });
 
   it("finds a provider by what the person types, and keeps asking when Enter finds none", async () => {

@@ -10,7 +10,7 @@ export const commandDocumentSchema = Type.Object({
   components: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
-export const organizationRoles = ["owner", "admin", "member", "reviewer"] as const;
+export const organizationRoles = ["owner", "admin", "member"] as const;
 
 export const invitedRole: (typeof organizationRoles)[number] = "member";
 
@@ -78,6 +78,7 @@ const elevationConditionSchema = Type.Union([
   Type.Literal("sensitive"),
   Type.Literal("replaces"),
   Type.Literal("more-than-models"),
+  Type.Literal("unused"),
 ]);
 
 export const commandContractSchema = Type.Union([
@@ -131,7 +132,7 @@ export const callerRoles = (
   contract: CommandContract,
   call: { sensitive: boolean; run: boolean },
 ): readonly (typeof organizationRoles)[number][] =>
-  call.sensitive ? (call.run ? organizationRoles : ["owner", "admin"]) : contract.roles;
+  call.run ? organizationRoles : call.sensitive ? ["owner", "admin"] : contract.roles;
 
 const operationSchema = Type.Object({
   operationId: Type.String({ minLength: 1 }),

@@ -45,6 +45,7 @@ const providersSchema = Type.Array(
     name: Type.String(),
     deviceFlow: Type.Boolean(),
     apiKey: Type.Boolean(),
+    plans: Type.Union([Type.String(), Type.Null()]),
     signInName: Type.Union([Type.String(), Type.Null()]),
     unavailable: Type.Union([Type.String(), Type.Null()]),
   }),
@@ -273,6 +274,7 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
                 name: replaced.label,
                 deviceFlow: false,
                 apiKey: true,
+                plans: null,
                 signInName: null,
                 unavailable: providers[0]?.unavailable ?? null,
               }
@@ -304,22 +306,28 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
       return answered(
         autocomplete({
           message: "Connect",
-          options: providers.flatMap((provider) =>
-            [
-              ...(provider.deviceFlow
-                ? [
-                    {
-                      signIn: true,
-                      label: `${provider.signInName ?? provider.name} (browser sign-in)`,
-                    },
-                  ]
-                : []),
-              ...(provider.apiKey ? [{ signIn: false, label: `${provider.name} API key` }] : []),
-            ].map(({ signIn, label }) => ({
-              value: { provider, signIn },
-              label: provider.unavailable === null ? label : `${label}: ${provider.unavailable}`,
-            })),
-          ),
+          options: [
+            ...providers
+              .filter((provider) => provider.deviceFlow)
+              .map((provider) => ({
+                provider,
+                signIn: true,
+                label: `${provider.signInName ?? provider.name} (browser sign-in)`,
+                hint: provider.plans ?? undefined,
+              })),
+            ...providers
+              .filter((provider) => provider.apiKey)
+              .map((provider) => ({
+                provider,
+                signIn: false,
+                label: `${provider.name} API key`,
+                hint: undefined,
+              })),
+          ].map(({ provider, signIn, label, hint }) => ({
+            value: { provider, signIn },
+            label: provider.unavailable === null ? label : `${label}: ${provider.unavailable}`,
+            hint,
+          })),
           filter: (search, { label, value: { provider } }) =>
             [label, provider.name, provider.id].some((words) =>
               words.toLowerCase().includes(search.toLowerCase()),
