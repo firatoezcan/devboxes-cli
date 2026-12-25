@@ -264,8 +264,9 @@ the reason on the Task, and the Task ends with that reason before it starts,
 without a retry.
 
 The worker's policy lets the Task reach the proxy's address on every TCP port
-and its DNS on port 53, the allowed names on 443 by TLS name and on 80 by HTTP
-host, and a secret's host on the port it names. The proxy refuses private
+and its DNS on port 53, and the allowed names that don't lead to the proxy on
+443 by TLS name and on 80 by HTTP host. A secret's host, on the port it names,
+is reached through the proxy. The proxy refuses private
 upstream addresses other than the devboxes API's. An unprotected secret
 reaches the Task as its value. On a self-hosted Runner, a Task receives every
 secret's real value: a host-bound secret's value, and a database's stored URL,
