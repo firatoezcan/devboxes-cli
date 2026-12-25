@@ -13,7 +13,7 @@ import { machineSizeResources, machineSizes } from "../protocol/project";
 import { endedRunStatuses, runStatuses } from "../protocol/run-statuses";
 import {
   type RunnerAssignmentsSchema,
-  type RunnerClaimSchema,
+  RunnerClaimSchema,
   runnerAnswers,
   runnerListenerHeader,
 } from "../protocol/runner-callbacks";
@@ -32,8 +32,10 @@ import Value from "typebox/value";
 import {
   CommandError,
   installCurrentCli,
+  localTime,
   parseResponse,
   readServerEvents,
+  reasonOf,
   requestJson,
   unreadableAnswer,
 } from "../commands";
@@ -231,6 +233,7 @@ export const listen = async (options: {
       );
     leftAlone.set(taskId, unknown);
   };
+  const hasEnded = (status: string) => (endedRunStatuses as readonly string[]).includes(status);
   const knows = (taskId: string, status: string) => {
     if ((runStatuses as readonly string[]).includes(status)) return true;
     leaveAlone(taskId, `the Run status ${status}`);
@@ -281,12 +284,21 @@ export const listen = async (options: {
       console.info(`Started Task ${task.id} in ${created.Name.slice(1)}.`);
     }
   };
+  const startAgain = async (taskId: string, executor: Docker.ContainerInspectInfo) => {
+    const container = runtime.docker.getContainer(executor.Id);
+    if (executor.State.Running)
+      await container.kill().catch((error: { statusCode?: number }) => {
+        if (error.statusCode !== 409) throw error;
+      });
+    await container.wait();
+    await runtime.start(container, await relayToken(taskId));
+    console.info(`Started Task ${taskId}'s executor again in ${executor.Name.slice(1)}.`);
+  };
   const starting = new Map<string, Promise<void>>();
-  let startFailure: {
-    taskId: string;
-    reason: string;
-    error: CommandError;
-  } | null = null;
+  const startFailures = new Map<string, Error>();
+  const failedToStart = (taskId: string) => (error: Error) => {
+    startFailures.set(taskId, error);
+  };
   const startClaimed = async (
     task: NonNullable<Static<typeof RunnerClaimSchema>["task"]> & Static<typeof runnableTaskSchema>,
   ) => {
@@ -330,14 +342,12 @@ export const listen = async (options: {
   };
   const reportStartFailure = (taskId: string, reason: string) =>
     api("reconcile", { taskId, observation: "start-failed", reason }).catch(refusedReport(taskId));
-  let claims = 0;
   const look = async () => {
     try {
       const startedBefore = new Set(starting.keys());
       const assignments = await api("assignments", {});
       connected = true;
       for (const task of assignments.tasks) {
-        if (stopping) break;
         if (starting.has(task.id) || !knows(task.id, task.status)) continue;
         const executor = task.containerId
           ? await runtime.inspect(task.containerId)
@@ -349,18 +359,18 @@ export const listen = async (options: {
             executorId: task.executorId,
             containerId: task.containerId,
             observation: "absent",
-            observedAt: new Date().toISOString(),
           }).catch(refusedReport(task.id));
-          if (result && (endedRunStatuses as readonly string[]).includes(result.status))
-            console.info(`Task ${task.id} ended as ${result.status}; its executor is absent.`);
-          else if (result)
+          if (result && hasEnded(result.status)) {
+            if (!hasEnded(task.status)) console.info(`Task ${task.id} ended as ${result.status}.`);
+          } else if (result)
             console.info(
               `Task ${task.id}'s executor is absent; it starts again in a new container.`,
             );
           continue;
         }
+        startFailures.delete(task.id);
         if (executor.State.Status === "created") {
-          await startCreated(task, executor);
+          await startCreated(task, executor).catch(failedToStart(task.id));
           continue;
         }
         const reason =
@@ -376,35 +386,22 @@ export const listen = async (options: {
           taskId: task.id,
           executorId: containerExecutorId(executor),
           containerId: executor.Id,
-          ...(executor.State.Running
-            ? { observation: "running", startedAt: executor.State.StartedAt }
-            : {
-                observation: "stopped",
-                startedAt: executor.State.StartedAt,
-                stoppedAt: executor.State.FinishedAt,
-                ...(reason && { reason }),
-              }),
+          observation: executor.State.Running ? "running" : "stopped",
+          startedAt: executor.State.StartedAt,
+          ...(reason && { reason }),
         }).catch(refusedReport(task.id));
         if (!result || !knows(task.id, result.status)) continue;
         const container = runtime.docker.getContainer(executor.Id);
-        if ((endedRunStatuses as readonly string[]).includes(result.status)) {
+        if (hasEnded(result.status)) {
           if (executor.State.Running) continue;
           await container.remove({ v: true });
           await rm(join(directory, task.id), { recursive: true, force: true });
           console.info(`Task ${task.id} ended as ${result.status}.`);
-        } else if (result.restart && !stopping) {
-          if (executor.State.Running)
-            await container.kill().catch((error: { statusCode?: number }) => {
-              if (error.statusCode !== 409) throw error;
-            });
-          await container.wait();
-          await runtime.start(container, await relayToken(task.id));
-          console.info(`Started Task ${task.id}'s executor again in ${executor.Name.slice(1)}.`);
-        }
+        } else if (result.restart && !stopping)
+          await startAgain(task.id, executor).catch(failedToStart(task.id));
       }
       const assigned = new Set(assignments.tasks.map(({ id }) => id));
       for (const left of await runtime.runnerContainers(await runnerId())) {
-        if (stopping) break;
         if (assigned.has(left.taskId) || startedBefore.has(left.taskId)) continue;
         await runtime.docker.getContainer(left.id).remove({ v: true, force: true });
         await rm(join(directory, left.taskId), { recursive: true, force: true });
@@ -413,36 +410,34 @@ export const listen = async (options: {
         );
       }
       if (stopping) return null;
-      if (startFailure !== null) {
-        const { taskId, reason, error } = startFailure;
+      const [failed] = startFailures;
+      if (failed) {
+        const [taskId, error] = failed;
+        const reason = reasonOf(error);
         if (!(await runtime.taskContainer(taskId, await runnerId())))
           await reportStartFailure(taskId, reason);
-        startFailure = null;
-        throw error;
+        startFailures.delete(taskId);
+        const { code, options } = CommandError.from(error);
+        throw new CommandError(code, `Task ${taskId} couldn't start: ${reason}`, options);
       }
       if (starting.size === 0) {
         const claim = await request("claim", machine);
-        if (!Value.Check(runnerAnswers.claim, claim) && Value.Check(claimedTaskSchema, claim)) {
+        if (!Value.Check(RunnerClaimSchema, claim) && Value.Check(claimedTaskSchema, claim)) {
           const reason = unreadableAnswer(
             "the claim response",
-            describeErrors(runnerAnswers.claim, claim),
+            describeErrors(RunnerClaimSchema, claim),
           ).message;
           console.error(`Task ${claim.task.id}: ${reason}`);
           await reportStartFailure(claim.task.id, reason);
           return null;
         }
-        const { task, executor, wakeAt } = parseResponse(runnerAnswers.claim, claim, "claim");
-        const answered = ++claims;
-        if (wakeAt)
-          void Bun.sleep(new Date(wakeAt)).then(() => {
-            if (answered === claims) wake();
-          });
+        const { task, executor } = parseResponse(RunnerClaimSchema, claim, "claim");
         if (executor && executor.sha256 !== prefetched) {
           prefetched = executor.sha256;
           runtime.stageExecutor(executor).catch((error: Error) => {
             prefetched = null;
             console.error(
-              `Downloading executor ${executor.version} ahead of its Tasks failed: ${error.message}`,
+              `Downloading executor ${executor.version} ahead of its Tasks failed: ${reasonOf(error)}`,
             );
           });
         }
@@ -463,21 +458,9 @@ export const listen = async (options: {
             starting.set(
               task.id,
               startClaimed(task)
-                .then(
-                  () => {
-                    failures = 0;
-                  },
-                  (error) => {
-                    startFailure = {
-                      taskId: task.id,
-                      reason:
-                        error instanceof Error
-                          ? error.message || error.name
-                          : CommandError.from(error).message,
-                      error: CommandError.from(error),
-                    };
-                  },
-                )
+                .then(() => {
+                  failures = 0;
+                }, failedToStart(task.id))
                 .finally(() => {
                   starting.delete(task.id);
                   wake();
@@ -527,7 +510,7 @@ export const listen = async (options: {
     for (let failed = 1; !stopping;) {
       const opened = await read().catch((error: Error) => {
         if (!reported && !stopping && !(error instanceof CommandError && endsListener(error)))
-          console.error(`devboxes lost ${stream}, and reads it again: ${error.message}`);
+          console.error(`devboxes lost ${stream}, and reads it again: ${reasonOf(error)}`);
         reported = true;
         return false;
       });
@@ -539,26 +522,28 @@ export const listen = async (options: {
     }
   };
   let unreadable: string | null = null;
+  let online = false;
   void follow("the API's wake stream", readEvents);
   void follow("Docker's container events", readDockerEvents);
   try {
-    while (!stopping) {
+    for (let last = false; !last;) {
       if (!asked)
         await new Promise<void>((roused) => {
           rouse = roused;
         });
       asked = false;
-      if (stopping) break;
+      last = stopping;
       const failure = await look();
+      if (stopping) continue;
+      if (!failure && !online) console.info("This Runner is online.");
+      online = !failure;
       failures = failure ? failures + 1 : starting.size > 0 ? failures : 0;
       const logged = unreadable;
       unreadable = failure?.code === "INVALID_RESPONSE" ? failure.message : null;
       if (!failure) continue;
       const delay = backoff(failures);
       if (failure.message !== logged)
-        console.error(
-          `Asking the API failed, retrying in ${Math.ceil(delay / 1_000)}s: ${failure}`,
-        );
+        console.error(`Looking for work again in ${Math.ceil(delay / 1_000)}s: ${failure}`);
       void Bun.sleep(delay).then(wake);
     }
   } finally {
@@ -573,7 +558,7 @@ export const listen = async (options: {
       });
       if (release && !release.released)
         console.info(
-          `Tasks still run on this machine, so the Runner stays held until ${release.heldUntil}. Run devboxes runner listen here again to finish them.`,
+          `Tasks still run on this machine, so the Runner stays held until ${localTime(release.heldUntil)}. Run devboxes runner listen here again to finish them.`,
         );
     }
   }

@@ -29,7 +29,6 @@ export const createDevboxesCommand = () => {
       "The devboxes command-line tool. Use it to sign in, to find devboxes' commands and run them from a terminal, and to run a computer as a Runner.",
     )
     .version(cliVersion, "-V, --version", "Print the version number and exit.")
-    .showHelpAfterError()
     .configureOutput({
       writeErr: (text) => {
         if (!program.opts<{ json?: boolean }>().json) process.stderr.write(text);
@@ -52,10 +51,9 @@ export const createDevboxesCommand = () => {
     )
     .option("--json", "Write results and errors as machine-readable JSON.");
 
-  addRunnerCommands(program);
+  addRunnerCommands(program, logInAgain);
   addAccountCommands(program, logInAgain);
   addAuthenticationCommands(program);
-  program.action(() => program.outputHelp());
   return program;
 };
 
@@ -73,7 +71,9 @@ if (import.meta.main) {
 
   const program = createDevboxesCommand();
   try {
-    await program.parseAsync(Bun.argv, { from: "node" });
+    const { operands, unknown } = program.parseOptions(Bun.argv.slice(2));
+    const bare = operands.length === 0 && unknown.length === 0;
+    await program.parseAsync(bare ? [...Bun.argv, "--help"] : Bun.argv, { from: "node" });
   } catch (error) {
     const failure = CommandError.from(error);
     console.error(

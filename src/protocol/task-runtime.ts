@@ -9,7 +9,6 @@ export const containerClaudeCodeUid = 1002;
 export const containerCaBundle = "/etc/ssl/certs/ca-certificates.crt";
 export const containerJavaTrustStore = "/etc/ssl/certs/java/cacerts";
 export const containerDaemonPrivateDir = "/run/devboxes/daemon";
-export const containerDaemonExecutableDir = "/run/devboxes/exec";
 export const claudeCodeInstallExitCode = 78;
 export const containerWorkspace = "/workspace";
 export const containerClaudeCodeDir = "/run/devboxes/claude-code";

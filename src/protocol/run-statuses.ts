@@ -61,25 +61,24 @@ export const runReviewLine = (
   if (!review) return null;
   const why = reviewReasonText(review.handoffReason);
   const paused = review.steps.at(-1)?.status === "paused";
+  const then = review.merges ? ", then devboxes merges it" : "";
   switch (review.status) {
     case "starting": {
       const line = review.reviews
-        ? "About to check the work"
+        ? `About to check the work${then}`
         : "Waiting for the pull request's checks";
       return why ? `${line}. The last try failed: ${why}` : line;
     }
     case "not_started":
       return why && `devboxes didn't check the work: ${why}`;
     case "reviewing":
-      return paused ? "Check of the work paused" : "Checking the work";
+      return paused ? "Check of the work paused" : `Checking the work${then}`;
     case "working":
-      return paused ? "Work on the pull request paused" : "Working on the pull request";
+      return paused ? "Work on the pull request paused" : `Working on the pull request${then}`;
     case "person_working":
-      return "Waiting for the continued work to finish";
+      return `Waiting for the continued work to finish${then}`;
     case "waiting_for_checks":
-      return review.merges
-        ? "Waiting for the pull request's checks, then devboxes merges it"
-        : "Waiting for the pull request's checks";
+      return `Waiting for the pull request's checks${then}`;
     case "ready":
       return review.handoffReason?.startsWith(`${checksUnreadableCode}: `) ? why : "Checks passed";
     case "held":

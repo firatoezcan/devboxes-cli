@@ -1,6 +1,6 @@
 {
   "name": "devboxes",
-  "version": "0.22.1",
+  "version": "0.22.2",
   "private": true,
   "description": "devboxes CLI: discover and invoke application commands, authenticate, run execution capacity, and serve stdio MCP.",
   "homepage": "https://github.com/firatoezcan/devboxes-cli#readme",
@@ -20,7 +20,7 @@
     "better-auth": "1.7.13",
     "commander": "^14.0.3",
     "dockerode": "5.0.1",
-    "effect": "4.0.1",
+    "effect": "4.1.0",
     "elysia": "2.0.0-rc.0",
     "eventsource-parser": "3.1.1",
     "hono": "4.12.15",

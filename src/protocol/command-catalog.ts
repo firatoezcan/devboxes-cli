@@ -79,6 +79,7 @@ const elevationConditionSchema = Type.Union([
   Type.Literal("replaces"),
   Type.Literal("more-than-models"),
   Type.Literal("unused"),
+  Type.Literal("own-server"),
 ]);
 
 export const commandContractSchema = Type.Union([

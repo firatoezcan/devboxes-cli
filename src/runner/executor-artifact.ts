@@ -28,8 +28,8 @@ export const artifactUrl = (location: string) => {
 export class ExecutorArtifactHttpError extends Error {
   readonly status: number;
 
-  constructor(status: number) {
-    super(`The private executor artifact answered ${status}.`);
+  constructor(host: string, status: number) {
+    super(`${host} answered ${status} to the download of devboxes-executor.`);
     this.status = status;
   }
 }
@@ -44,7 +44,7 @@ export const stageExecutorArtifact = async (
     const staged = join(directory, "executor");
     const response = await fetch(url, { redirect: "error" });
     const body = response.body;
-    if (!response.ok) throw new ExecutorArtifactHttpError(response.status);
+    if (!response.ok) throw new ExecutorArtifactHttpError(url.host, response.status);
     if (!body) throw new Error("The private executor artifact returned no body.");
     const hash = createHash("sha256");
     let byteLength = 0;
@@ -72,8 +72,10 @@ export const stageExecutorArtifact = async (
 };
 
 export const claudeCodeArchive = async (artifact: ClaudeCodeArtifact) => {
-  const response = await fetch(artifactUrl(artifact.url), { redirect: "error" });
-  if (!response.ok) throw new Error(`The Claude Code artifact answered ${response.status}.`);
+  const url = artifactUrl(artifact.url);
+  const response = await fetch(url, { redirect: "error" });
+  if (!response.ok)
+    throw new Error(`${url.host} answered ${response.status} to the download of Claude Code.`);
   const tarball = await response.bytes();
   if (`sha512-${createHash("sha512").update(tarball).digest("base64")}` !== artifact.integrity)
     throw new Error("The Claude Code artifact does not match its pinned integrity.");

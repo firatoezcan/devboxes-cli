@@ -10,7 +10,6 @@ import {
   containerClaudeCodeDir,
   containerClaudeCodeHome,
   containerClaudeCodeUid,
-  containerDaemonExecutableDir,
   containerDaemonUid,
   containerHome,
   containerSharedGid,
@@ -389,7 +388,6 @@ export class DockerOpencodeTaskRuntime {
           })),
         ],
         Tmpfs: {
-          [containerDaemonExecutableDir]: "rw,exec,nosuid,size=64m,mode=0755",
           [containerClaudeCodeHome]: "ro,noexec,nosuid,size=4k,mode=0555",
         },
         ExtraHosts: ["host.docker.internal:host-gateway"],

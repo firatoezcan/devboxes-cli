@@ -34,7 +34,6 @@ export const RunnerClaimSchema = Type.Object({
     Type.Null(),
   ]),
   executor: Type.Union([ExecutorSchema, Type.Null()]),
-  wakeAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()]),
 });
 
 export const RunnerMachineSchema = Type.Object({
@@ -61,7 +60,7 @@ export const RunnerReleaseSchema = Type.Union([
 export const RunnerIdentitySchema = Type.Object({ id: Type.String() });
 
 export const runnerAnswers = {
-  claim: RunnerClaimSchema,
+  claim: Type.Object({ ...RunnerClaimSchema.properties, wakeAt: Type.Null() }),
   assignments: RunnerAssignmentsSchema,
   reconcile: RunnerReconcileSchema,
   release: RunnerReleaseSchema,

@@ -1,5 +1,18 @@
 # devboxes
 
+## 0.22.2
+
+### Patch Changes
+
+- 32c7859: `devboxes runner listen` said that asking the API failed when a Task couldn't start, for example because a download was blocked. Now it says which Task it was and why.
+- When the CLI can't connect, the error now has the address it tried.
+- 17e0b92: `devboxes runner listen` printed nothing after it started. Now it says "This Runner is online."
+- Stopping `devboxes runner listen` said that Tasks still run, even when they had just finished. Now it cleans them up and stops.
+- `devboxes runner listen` said twice that a Task ended. Now it says it once.
+- When a Task still runs at the stop, the time until which the Runner stays held is in your time now. It was in UTC.
+- A typo in a command or a wrong option printed the whole help. Now you only get the error.
+- 64ef583: `devboxes runner add` asks you to sign in again if your last sign-in is older than 5 minutes. So does connecting an AI account with settings of its own, such as a base URL.
+
 ## 0.22.1
 
 ### Patch Changes

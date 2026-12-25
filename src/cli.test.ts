@@ -165,8 +165,12 @@ const inTerminal = async (args: string[], env: Record<string, string>) => {
 };
 
 describe("devboxes entrypoint", () => {
-  it("prints help instead of listening when invoked without a subcommand", async () => {
-    const result = await runCli([]);
+  it.each([
+    ["nothing", []],
+    ["only --json", ["--json"]],
+    ["only --api", ["--api", "https://api.example.com"]],
+  ])("prints help when invoked with %s", async (_case, args) => {
+    const result = await runCli(args);
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Usage: devboxes");
@@ -192,6 +196,23 @@ describe("devboxes entrypoint", () => {
     expect(JSON.parse(result.stderr)).toMatchObject({
       error: { code: "INVALID_USAGE", message: expect.any(String) },
     });
+  });
+
+  it.each([
+    [
+      "an option's invalid value",
+      ["runner", "listen", "--cpus", "all"],
+      "error: option '--cpus <count>' argument 'all' is invalid. Give a number above 0.\n",
+    ],
+    [
+      "an unknown command",
+      ["runer", "listen", "--cpus", "4"],
+      "error: unknown command 'runer'\n(Did you mean runner?)\n",
+    ],
+  ])("answers %s with the error alone", async (_case, args, said) => {
+    const { exitCode, stdout, stderr } = await runCli(args);
+
+    expect({ exitCode, stdout, stderr }).toEqual({ exitCode: 1, stdout: "", stderr: said });
   });
 
   it.each([
@@ -2422,17 +2443,21 @@ describe("devboxes runner listen", () => {
         cwd: join(import.meta.dir, ".."),
         env: { ...process.env, ...fixtureDocker, ...env },
         stdin: "ignore",
-        stdout: "ignore",
+        stdout: "pipe",
         stderr: "pipe",
       },
     );
-    const output = { stderr: "" };
-    const reading = listener.stderr.pipeThrough(new TextDecoderStream()).pipeTo(
-      new WritableStream({
-        write: (chunk) => {
-          output.stderr += chunk;
-        },
-      }),
+    const output = { stdout: "", stderr: "" };
+    const reading = Promise.all(
+      (["stdout", "stderr"] as const).map((name) =>
+        listener[name].pipeThrough(new TextDecoderStream()).pipeTo(
+          new WritableStream({
+            write: (chunk) => {
+              output[name] += chunk;
+            },
+          }),
+        ),
+      ),
     );
     return {
       listener,
@@ -2472,7 +2497,7 @@ describe("devboxes runner listen", () => {
             if (requests.failed) requests.retried = true;
             return path === "assignments"
               ? Response.json({ tasks: [] })
-              : Response.json({ task: null, executor: null, wakeAt: null });
+              : Response.json({ task: null, executor: null });
           },
         }),
       };
@@ -2516,6 +2541,171 @@ describe("devboxes runner listen", () => {
     }
   }, 30_000);
 
+  it("says it's online once devboxes answers, and again only after an outage", async () => {
+    let answered = 0;
+    let down = false;
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        if (down) {
+          down = false;
+          return Response.json(
+            { error: { code: "SERVICE_UNAVAILABLE", message: "The API is restarting." } },
+            { status: 503 },
+          );
+        }
+        if (new URL(request.url).pathname.endsWith("/assignments"))
+          return Response.json({ tasks: [] });
+        answered += 1;
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    const looked = (times: number) =>
+      until(() => answered >= times || runner.listener.exitCode !== null);
+    await looked(1);
+    await Bun.sleep(200);
+    runner.wake();
+    await looked(2);
+    await Bun.sleep(200);
+    const online = runner.output.stdout;
+    down = true;
+    runner.wake();
+    await looked(3);
+    await Bun.sleep(200);
+
+    expect([online, runner.output.stdout]).toEqual([
+      "This Runner is online.\n",
+      "This Runner is online.\nThis Runner is online.\n",
+    ]);
+  }, 60_000);
+
+  it("reports and removes a container that finished before the stop, and lets go of the Runner without calling its Task running", async () => {
+    const taskId = crypto.randomUUID();
+    const calls: string[] = [];
+    let claims = 0;
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks:
+              containers.has(`devboxes-task-${taskId}`) && !calls.includes("stopped")
+                ? [assigned(taskId, "succeeded")]
+                : [],
+          });
+        if (path === "reconcile") {
+          calls.push(((await request.json()) as { observation: string }).observation);
+          return Response.json({ status: "succeeded" });
+        }
+        if (path === "release") {
+          const released = calls.includes("stopped");
+          calls.push("release");
+          return Response.json(
+            released
+              ? { released }
+              : { released, heldUntil: new Date(Date.now() + 600_000).toISOString() },
+          );
+        }
+        claims += 1;
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(() => claims > 0 || runner.listener.exitCode !== null);
+    await Bun.sleep(200);
+    containers.set(`devboxes-task-${taskId}`, executor(taskId, "exited"));
+    runner.listener.kill("SIGINT");
+    const exitCode = await runner.listener.exited;
+    containers.delete(`devboxes-task-${taskId}`);
+
+    expect({
+      exitCode,
+      calls,
+      removed: containerChanges.filter((change) => change.includes(taskId)),
+      said: runner.output.stdout,
+    }).toEqual({
+      exitCode: 0,
+      calls: ["stopped", "release"],
+      removed: [`DELETE /containers/devboxes-task-${taskId}`],
+      said: `This Runner is online.\nTask ${taskId} ended as succeeded.\n`,
+    });
+  }, 30_000);
+
+  it("says each Task's end once, and at a stop until when a running Task holds the Runner, in the computer's own time", async () => {
+    const ended = crypto.randomUUID();
+    containers.set(`devboxes-task-${ended}`, executor(ended, "exited"));
+    const observations: string[] = [];
+    let claims = 0;
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks: observations.includes("absent") ? [] : [assigned(ended, "succeeded")],
+          });
+        if (path === "reconcile") {
+          observations.push(((await request.json()) as { observation: string }).observation);
+          containers.delete(`devboxes-task-${ended}`);
+          return Response.json({ status: "succeeded" });
+        }
+        if (path === "release")
+          return Response.json({ released: false, heldUntil: "2026-12-24T18:47:28.990Z" });
+        claims += 1;
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin, { TZ: "Europe/Berlin" });
+    await until(() => claims > 0 || runner.listener.exitCode !== null);
+    await Bun.sleep(200);
+    runner.wake();
+    await until(() => observations.includes("absent") || runner.listener.exitCode !== null);
+    runner.listener.kill("SIGINT");
+    await runner.listener.exited;
+
+    expect({ observations, said: runner.output.stdout }).toEqual({
+      observations: ["stopped", "absent"],
+      said: [
+        `Task ${ended} ended as succeeded.`,
+        "This Runner is online.",
+        "Tasks still run on this machine, so the Runner stays held until 19:47. Run devboxes runner listen here again to finish them.",
+        "",
+      ].join("\n"),
+    });
+  }, 30_000);
+
+  it("ends when another listener holds its Runner, and says until when in the computer's own time", async () => {
+    const heldUntil = "2026-12-24T18:47:28.990Z";
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        Response.json(
+          {
+            error: {
+              code: "RUNNER_LISTENING_ELSEWHERE",
+              message: `Another devboxes runner listen holds this Runner. Stop that listener, or wait until ${heldUntil}, when its hold lapses, then run devboxes runner listen again.`,
+              details: { heldUntil },
+            },
+          },
+          { status: 409 },
+        ),
+    });
+    await using runner = await spawnListener(api.url.origin, { TZ: "Europe/Berlin" });
+    const exitCode = await runner.listener.exited;
+    await until(() => runner.output.stderr.includes("\n"));
+
+    expect({ exitCode, said: runner.output.stderr.split("\n")[0] }).toEqual({
+      exitCode: 1,
+      said: "RUNNER_LISTENING_ELSEWHERE (HTTP 409): Another devboxes runner listen holds this Runner. Stop that listener, or wait until 19:47, when its hold lapses, then run devboxes runner listen again.",
+    });
+  }, 30_000);
+
   it("says why it lost the API's wake stream, once, and keeps asking for work", async () => {
     let claims = 0;
     let streamRefusals = 0;
@@ -2526,7 +2716,7 @@ describe("devboxes runner listen", () => {
         if (new URL(request.url).pathname.endsWith("/assignments"))
           return Response.json({ tasks: [] });
         claims += 1;
-        return Response.json({ task: null, executor: null, wakeAt: null });
+        return Response.json({ task: null, executor: null });
       },
     });
     await using runner = await spawnListener(api.url.origin, {}, [], () => {
@@ -2546,6 +2736,32 @@ describe("devboxes runner listen", () => {
     }).toEqual({ exitCode: null, said: 1 });
   }, 60_000);
 
+  it("names the API's address in each line about an API it can't reach", async () => {
+    await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
+    const listener = Bun.spawn(
+      [process.execPath, cliEntrypoint, ...(await listenTo(unusedOrigin))],
+      {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, ...fixtureDocker },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "pipe",
+      },
+    );
+    let said = "";
+    for await (const chunk of listener.stderr.pipeThrough(new TextDecoderStream())) {
+      said += chunk;
+      if (said.split("\n").length > 2) listener.kill();
+    }
+
+    expect(said.trim().split("\n").slice(0, 2).sort()).toEqual(
+      [
+        "^Looking for work again in \\d+s: COMMAND_FAILED: ECONNREFUSED: ",
+        "^devboxes lost the API's wake stream, and reads it again: ECONNREFUSED: ",
+      ].map((line) => expect.stringMatching(new RegExp(`${line}.+ \\(${unusedOrigin}\\)$`))),
+    );
+  }, 30_000);
+
   it("asks again with backoff at an answer it can't read, says so once with the install link, and recovers once the answer reads", async () => {
     let claims = 0;
     using api = Bun.serve({
@@ -2556,8 +2772,8 @@ describe("devboxes runner listen", () => {
           return Response.json({ tasks: [] });
         claims += 1;
         return claims <= 2
-          ? Response.json({ task: { id: 7 }, executor: null, wakeAt: null })
-          : Response.json({ task: null, executor: null, wakeAt: null });
+          ? Response.json({ task: { id: 7 }, executor: null })
+          : Response.json({ task: null, executor: null });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -2597,10 +2813,9 @@ describe("devboxes runner listen", () => {
           if (path === "claim") {
             claims += 1;
             const executor = absentExecutor(request);
-            if (claims > 1) return Response.json({ task: null, executor, wakeAt: null });
+            if (claims > 1) return Response.json({ task: null, executor });
             return Response.json({
               executor,
-              wakeAt: null,
               task: {
                 id: taskId,
                 executorId: null,
@@ -2643,7 +2858,9 @@ describe("devboxes runner listen", () => {
       const report = {
         taskId,
         observation: "start-failed",
-        reason: "The private executor artifact answered 404.",
+        reason: expect.stringMatching(
+          /^127\.0\.0\.1:\d+ answered 404 to the download of devboxes-executor\.$/,
+        ),
       };
       expect({
         reports,
@@ -2654,6 +2871,60 @@ describe("devboxes runner listen", () => {
     },
     60_000,
   );
+
+  it("says which Task couldn't start and which address refused its download, and blames no request to the API", async () => {
+    const taskId = crypto.randomUUID();
+    const reasons: string[] = [];
+    let claims = 0;
+    const daemon = {
+      sha256: "0".repeat(64),
+      version: "test",
+      url: `${unusedOrigin}/blobs/devboxes-executor`,
+    };
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments") return Response.json({ tasks: [] });
+        if (path === "reconcile") {
+          reasons.push(((await request.json()) as { reason: string }).reason);
+          return Response.json({ status: "queued" });
+        }
+        claims += 1;
+        return Response.json({
+          executor: daemon,
+          task:
+            claims > 1
+              ? null
+              : {
+                  ...assigned(taskId, "queued"),
+                  image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
+                  platform: "linux/amd64",
+                  machineSize: "medium",
+                  toolCache: { organizationId: "cli-test", paths: [] },
+                  daemon,
+                  claudeCode: null,
+                  traceparent: `00-${"1".repeat(32)}-${"2".repeat(16)}-01`,
+                },
+        });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(() => claims > 1 || runner.listener.exitCode !== null);
+
+    const refused = `ECONNREFUSED: .+ \\(${unusedOrigin}\\)`;
+    expect({
+      reasons,
+      said: [...new Set(runner.output.stderr.trim().split("\n"))],
+    }).toEqual({
+      reasons: [expect.stringMatching(new RegExp(`^${refused}$`))],
+      said: [
+        `^Downloading executor test ahead of its Tasks failed: ${refused}$`,
+        `^Looking for work again in \\d+s: COMMAND_FAILED: Task ${taskId} couldn't start: ${refused}$`,
+      ].map((line) => expect.stringMatching(new RegExp(line))),
+    });
+  }, 60_000);
 
   it("reports each Task's executor on its own, so a report the API refuses holds up no other Task", async () => {
     const [refused, accepted] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -2680,7 +2951,7 @@ describe("devboxes runner listen", () => {
               traceparent: `00-${"1".repeat(32)}-${"2".repeat(16)}-01`,
             })),
           });
-        if (path === "claim") return Response.json({ task: null, executor, wakeAt: null });
+        if (path === "claim") return Response.json({ task: null, executor });
         if (path === "reconcile") {
           const report = (await request.json()) as { taskId: string; observation: string };
           reports.push(report);
@@ -2688,12 +2959,11 @@ describe("devboxes runner listen", () => {
             ? Response.json(
                 {
                   error: {
-                    code: "EXECUTOR_CLOCK_INVALID",
-                    message:
-                      "Docker timestamps must describe this executor's observed lifetime or absence.",
+                    code: "EXECUTOR_IDENTITY_CONFLICT",
+                    message: "A different executor already owns this Task.",
                   },
                 },
-                { status: 400 },
+                { status: 409 },
               )
             : Response.json({ status: "succeeded" });
         }
@@ -2705,14 +2975,14 @@ describe("devboxes runner listen", () => {
     await until(
       () =>
         reports.some(({ taskId }) => taskId === accepted) ||
-        runner.output.stderr.split("Asking the API failed").length > 2 ||
+        runner.output.stderr.split("Looking for work again in").length > 2 ||
         runner.listener.exitCode !== null,
     );
 
     expect({
       reported: reports.slice(0, 2).map(({ taskId, observation }) => ({ taskId, observation })),
       refusal: runner.output.stderr.includes(
-        `The report about Task ${refused} was refused: EXECUTOR_CLOCK_INVALID (HTTP 400)`,
+        `The report about Task ${refused} was refused: EXECUTOR_IDENTITY_CONFLICT (HTTP 409)`,
       ),
     }).toEqual({
       reported: [
@@ -2734,7 +3004,6 @@ describe("devboxes runner listen", () => {
       Status: state,
       Running: false,
       StartedAt: state === "exited" ? "2026-11-04T10:00:00Z" : "0001-01-01T00:00:00Z",
-      FinishedAt: state === "exited" ? "2026-11-04T10:05:00Z" : "0001-01-01T00:00:00Z",
     },
   });
   const assigned = (id: string, status: string) => ({
@@ -2743,6 +3012,45 @@ describe("devboxes runner listen", () => {
     containerId: null,
     status,
   });
+
+  it("reports a finished Task's executor also while another Task's container doesn't start", async () => {
+    const [refused, finished] = [crypto.randomUUID(), crypto.randomUUID()];
+    containers.set(`devboxes-task-${refused}`, executor(refused, "created"));
+    containers.set(`devboxes-task-${finished}`, executor(finished, "exited"));
+    const reports: { taskId: string; observation: string }[] = [];
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks: [assigned(refused, "queued"), assigned(finished, "succeeded")],
+          });
+        if (path === "reconcile") {
+          const { taskId, observation } = (await request.json()) as (typeof reports)[number];
+          reports.push({ taskId, observation });
+          return Response.json({ status: taskId === refused ? "queued" : "succeeded" });
+        }
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(
+      () =>
+        runner.output.stderr.includes("Looking for work again in") ||
+        runner.listener.exitCode !== null,
+    );
+    containers.delete(`devboxes-task-${refused}`);
+
+    expect({ reports: reports.slice(0, 2), said: runner.output.stderr }).toEqual({
+      reports: [
+        { taskId: refused, observation: "created" },
+        { taskId: finished, observation: "stopped" },
+      ],
+      said: expect.stringContaining(`Task ${refused} couldn't start: Docker answered (HTTP code`),
+    });
+  }, 30_000);
 
   it("leaves a Task whose Run status it doesn't know, and its executor, as they are, and says so once", async () => {
     const [unknown, known] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -2761,7 +3069,7 @@ describe("devboxes runner listen", () => {
           reported.push(((await request.json()) as { taskId: string }).taskId);
           return Response.json({ status: "succeeded" });
         }
-        return Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+        return Response.json({ task: null, executor: absentExecutor(request) });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -2796,7 +3104,7 @@ describe("devboxes runner listen", () => {
           reports.push((await request.json()) as { taskId: string; observation: string });
           return Response.json({ status: "archived" });
         }
-        return Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+        return Response.json({ task: null, executor: absentExecutor(request) });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -2872,7 +3180,6 @@ describe("devboxes runner listen", () => {
           claims += 1;
           return Response.json({
             executor,
-            wakeAt: null,
             task:
               failures.length === 0
                 ? {
@@ -2924,10 +3231,9 @@ describe("devboxes runner listen", () => {
         if (path === "assignments") return Response.json({ tasks: [] });
         if (path === "claim") {
           claims += 1;
-          if (claims !== 2) return Response.json({ task: null, executor, wakeAt: null });
+          if (claims !== 2) return Response.json({ task: null, executor });
           return Response.json({
             executor,
-            wakeAt: null,
             task: {
               id: taskId,
               executorId: null,
@@ -2976,7 +3282,7 @@ describe("devboxes runner listen", () => {
           if (new URL(request.url).pathname.endsWith("/assignments"))
             return Response.json({ tasks: [] });
           bodies.push(await request.json());
-          return Response.json({ task: null, executor: null, wakeAt: null });
+          return Response.json({ task: null, executor: null });
         },
       });
       return { server, bodies, [Symbol.dispose]: () => server.stop(true) };
@@ -3035,10 +3341,9 @@ describe("devboxes runner listen", () => {
         if (path === "assignments") return Response.json({ tasks: [] });
         if (path === "claim") {
           claims += 1;
-          if (claims !== 3) return Response.json({ task: null, executor, wakeAt: null });
+          if (claims !== 3) return Response.json({ task: null, executor });
           return Response.json({
             executor,
-            wakeAt: null,
             task: {
               id: taskId,
               executorId: null,
@@ -3080,33 +3385,6 @@ describe("devboxes runner listen", () => {
     });
   }, 60_000);
 
-  it("asks again at the moment the claim names, and not again while nothing changes", async () => {
-    const claimedAt: number[] = [];
-    using api = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: (request) => {
-        const path = new URL(request.url).pathname.split("/").at(-1);
-        if (path === "assignments") return Response.json({ tasks: [] });
-        if (path !== "claim") return new Response(null, { status: 404 });
-        claimedAt.push(Date.now());
-        return Response.json({
-          task: null,
-          executor: null,
-          wakeAt: claimedAt.length === 1 ? new Date(Date.now() + 1_500).toISOString() : null,
-        });
-      },
-    });
-    await using runner = await spawnListener(api.url.origin);
-    await until(() => claimedAt.length >= 2 || runner.listener.exitCode !== null);
-    await Bun.sleep(6_000);
-
-    expect({
-      claims: claimedAt.length,
-      waited: (claimedAt[1] ?? 0) - (claimedAt[0] ?? 0) >= 1_400,
-    }).toEqual({ claims: 2, waited: true });
-  }, 60_000);
-
   it("stops at once while it downloads an executor that no Task waits for", async () => {
     let downloading = false;
     using api = Bun.serve({
@@ -3127,7 +3405,7 @@ describe("devboxes runner listen", () => {
           );
         }
         if (path === "assignments") return Response.json({ tasks: [] });
-        return Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+        return Response.json({ task: null, executor: absentExecutor(request) });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -3215,7 +3493,7 @@ describe("devboxes runner listen", () => {
           asked = true;
           return new URL(request.url).pathname.endsWith("/assignments")
             ? Response.json({ tasks: [] })
-            : Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+            : Response.json({ task: null, executor: absentExecutor(request) });
         },
       });
       await using runner = await spawnListener(api.url.origin, { DO_NOT_TRACK: configured });
@@ -3459,13 +3737,9 @@ describe("devboxes mcp", () => {
 });
 
 describe("devboxes failure report", () => {
-  it("names the cause of an unexpected failure", async () => {
-    const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-    const origin = closed.url.origin;
-    await closed.stop(true);
-
+  it("names the cause of a failed connection, and the address it couldn't reach", async () => {
     const result = await runCli(["--json", "commands"], {
-      DEVBOXES_API_URL: origin,
+      DEVBOXES_API_URL: unusedOrigin,
       DEVBOXES_TOKEN: "scoped",
     });
 
@@ -3473,7 +3747,9 @@ describe("devboxes failure report", () => {
     expect(JSON.parse(result.stderr)).toMatchObject({
       error: {
         code: "COMMAND_FAILED",
-        message: expect.stringMatching(/^ECONNREFUSED: (?!ECONNREFUSED)/),
+        message: expect.stringMatching(
+          new RegExp(`^ECONNREFUSED: (?!ECONNREFUSED).+ \\(${unusedOrigin}\\)$`),
+        ),
       },
     });
   });
@@ -3907,30 +4183,46 @@ describe("devboxes after a refusal for an old sign-in", () => {
       const { pathname } = new URL(request.url);
       if (pathname === "/api/openapi/json")
         return Response.json(
-          catalog({
-            operationId: "organizations.update",
-            summary: "Change the Organization's settings",
-            "x-devboxes": {
-              effect: "write",
-              elevated: "access",
-              roles: ["owner", "admin"],
-              authority: "Organization owner or admin",
+          catalog(
+            {
+              operationId: "organizations.list",
+              "x-devboxes": { effect: "read", roles: [], authority: "Current account session" },
             },
-            requestBody: {
-              content: {
-                "application/json": {
-                  schema: {
-                    type: "object",
-                    properties: {
-                      organizationId: { type: "string" },
-                      name: { type: "string" },
+            {
+              operationId: "runners.add",
+              "x-devboxes": {
+                effect: "write",
+                elevated: "credential",
+                roles: ["owner", "admin"],
+                authority: "Organization owner or admin",
+                delegable: false,
+              },
+            },
+            {
+              operationId: "organizations.update",
+              summary: "Change the Organization's settings",
+              "x-devboxes": {
+                effect: "write",
+                elevated: "access",
+                roles: ["owner", "admin"],
+                authority: "Organization owner or admin",
+              },
+              requestBody: {
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      properties: {
+                        organizationId: { type: "string" },
+                        name: { type: "string" },
+                      },
+                      required: ["organizationId", "name"],
                     },
-                    required: ["organizationId", "name"],
                   },
                 },
               },
             },
-          }),
+          ),
         );
       const authorization = request.headers.get("authorization");
       requests.push(`${pathname} ${authorization}`);
@@ -3949,6 +4241,15 @@ describe("devboxes after a refusal for an old sign-in", () => {
           { headers: { "set-auth-token": token } },
         );
       }
+      if (pathname === "/api/commands/organizations/list")
+        return Response.json({
+          organizations: [{ id: "organization", name: "Workshop", role: "owner" }],
+        });
+      if (authorization === "Bearer fresh-session" && pathname === "/api/commands/runners/add")
+        return Response.json(
+          { runner: { id: "runner-1", name: "build-server" }, token: "devboxes_runner_added" },
+          { status: 201 },
+        );
       return authorization === "Bearer fresh-session"
         ? Response.json({ id: "organization" })
         : Response.json(
@@ -3999,6 +4300,32 @@ describe("devboxes after a refusal for an old sign-in", () => {
       "/api/commands/account/inspect Bearer fresh-session",
       "/api/commands/organizations/update Bearer fresh-session",
     ]);
+  });
+
+  it("signs the person in again in a terminal that adds this computer as a Runner, and then adds it", async () => {
+    requests.length = 0;
+    const config = await staleAccount("stale-runner.json");
+    const home = await mkdtemp(join(fixtureDirectory, "stale-runner-"));
+    const cli = await inTerminal(
+      ["--config", config, "runner", "add", "--organization", "organization"],
+      { XDG_CONFIG_HOME: home },
+    );
+
+    await cli.answer("Sign in with", "\x1b[B\x1b[B\r");
+    await cli.answer("Email", "owner@example.com\r");
+    await cli.answer("Code sent to owner@example.com", "123456\r");
+    await cli.answer("Start this Runner now?", "\x1b[C\r");
+    const exitCode = await cli.exited();
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(requests.filter((sent) => sent.includes("runners/add"))).toEqual([
+      "/api/commands/runners/add Bearer stale-session",
+      "/api/commands/runners/add Bearer fresh-session",
+    ]);
+    expect((await Bun.file(join(home, "devboxes", "runner", "token")).text()).trim()).toBe(
+      "devboxes_runner_added",
+    );
   });
 
   it("doesn't send the change again when the person signs in as another account", async () => {

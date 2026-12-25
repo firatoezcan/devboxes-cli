@@ -107,6 +107,21 @@ const inputsBodySchema = Type.Object({
   inputs: Type.Optional(Type.Record(Type.String(), JsonValueSchema)),
 });
 const systemErrorSchema = Type.Object({ code: Type.String() });
+const failedFetchSchema = Type.Object({ path: Type.String({ pattern: "^https?://" }) });
+const dockerAnswerSchema = Type.Object({ statusCode: Type.Number() });
+
+export const reasonOf = (cause: Error) => {
+  const said = cause.message.trim() || cause.name;
+  if (cause instanceof CommandError) return said;
+  if (Value.Check(dockerAnswerSchema, cause)) return `Docker answered ${said}`;
+  const reason =
+    Value.Check(systemErrorSchema, cause) && !said.includes(cause.code)
+      ? `${cause.code}: ${said}`
+      : said;
+  return Value.Check(failedFetchSchema, cause)
+    ? `${reason} (${new URL(cause.path).origin})`
+    : reason;
+};
 export type CommandDescription = {
   commands: CatalogCommand[];
   unreadable: { operationId: string; problem: string }[];
@@ -122,6 +137,11 @@ const pausedAccounts = Type.Object({
   account: Type.Optional(namedAccount),
   accounts: Type.Optional(Type.Array(namedAccount)),
 });
+
+const heldRunner = Type.Object({ heldUntil: Type.String({ format: "date-time" }) });
+
+export const localTime = (at: string) =>
+  new Date(at).toLocaleTimeString("en-GB", { timeStyle: "short" });
 
 export class CommandError extends Error {
   constructor(
@@ -140,10 +160,12 @@ export class CommandError extends Error {
   static from(cause: unknown) {
     if (cause instanceof CommandError) return cause;
     if (!(cause instanceof Error)) return new CommandError("COMMAND_FAILED", String(cause));
-    const kind = Value.Check(systemErrorSchema, cause) ? cause.code : cause.name;
+    const reason = reasonOf(cause);
     return new CommandError(
       "COMMAND_FAILED",
-      cause.message.includes(kind) ? cause.message : `${kind}: ${cause.message}`,
+      Value.Check(systemErrorSchema, cause) || reason.includes(cause.name)
+        ? reason
+        : `${cause.name}: ${reason}`,
     );
   }
 
@@ -169,10 +191,13 @@ export class CommandError extends Error {
       ...(this.options.status === undefined ? [] : [`HTTP ${this.options.status}`]),
       ...(this.retryable ? ["retryable"] : []),
     ];
-    const lines = [
-      `${this.code}${qualifiers.length ? ` (${qualifiers.join(", ")})` : ""}: ${this.message}`,
-    ];
     const { details } = this.options;
+    const message = Value.Check(heldRunner, details)
+      ? this.message.replace(details.heldUntil, localTime(details.heldUntil))
+      : this.message;
+    const lines = [
+      `${this.code}${qualifiers.length ? ` (${qualifiers.join(", ")})` : ""}: ${message}`,
+    ];
     if (this.code === "MODEL_ACCOUNT_PAUSED" && Value.Check(pausedAccounts, details)) {
       const named = ({ accountId, label }: Static<typeof namedAccount>) =>
         `${label} (${accountId})`;
