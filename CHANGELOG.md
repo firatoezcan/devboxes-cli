@@ -1,5 +1,13 @@
 # devboxes
 
+## 0.22.3
+
+### Patch Changes
+
+- e6da426: A Run on your own Runner failed when GitHub or devboxes couldn't be reached for a moment while it fetched the repository. Now it tries again.
+- b639a59: When Docker refuses to start a Task's container, `devboxes runner listen` tries again after 1, 4 and 15 minutes, and then the Run fails with Docker's reason. Before, it tried for as long as it ran, and nobody waiting for the work heard anything.
+- `devboxes connect` asks for what a provider needs beside its key, such as the resource name for Azure or the account for Snowflake. Before, it saved the key, and nothing worked.
+
 ## 0.22.2
 
 ### Patch Changes

@@ -340,8 +340,17 @@ export const listen = async (options: {
       return console.error(`The report about Task ${taskId} was refused: ${refusal}`);
     throw refusal;
   };
-  const reportStartFailure = (taskId: string, reason: string) =>
-    api("reconcile", { taskId, observation: "start-failed", reason }).catch(refusedReport(taskId));
+  const reportStartFailure = (
+    taskId: string,
+    reason: string,
+    created: Docker.ContainerInspectInfo | null = null,
+  ) =>
+    api("reconcile", {
+      taskId,
+      observation: "start-failed",
+      reason,
+      ...(created && { executorId: containerExecutorId(created), containerId: created.Id }),
+    }).catch(refusedReport(taskId));
   const look = async () => {
     try {
       const startedBefore = new Set(starting.keys());
@@ -368,11 +377,12 @@ export const listen = async (options: {
             );
           continue;
         }
-        startFailures.delete(task.id);
         if (executor.State.Status === "created") {
-          await startCreated(task, executor).catch(failedToStart(task.id));
+          if (!startFailures.has(task.id))
+            await startCreated(task, executor).catch(failedToStart(task.id));
           continue;
         }
+        startFailures.delete(task.id);
         const reason =
           !executor.State.Running && executor.State.ExitCode !== 0
             ? await runtime.standardError(executor.Id).catch((error: Error) => {
@@ -414,11 +424,22 @@ export const listen = async (options: {
       if (failed) {
         const [taskId, error] = failed;
         const reason = reasonOf(error);
-        if (!(await runtime.taskContainer(taskId, await runnerId())))
-          await reportStartFailure(taskId, reason);
+        const failure = CommandError.from(error);
+        const container = await runtime.taskContainer(taskId, await runnerId());
+        const unstarted = container ? container.State.Status === "created" : !assigned.has(taskId);
+        if (unstarted && !endsListener(failure)) {
+          const reported = await reportStartFailure(taskId, reason, container);
+          if (reported && container) {
+            await runtime.docker.getContainer(container.Id).remove({ v: true });
+            await rm(join(directory, taskId), { recursive: true, force: true });
+          }
+        }
         startFailures.delete(taskId);
-        const { code, options } = CommandError.from(error);
-        throw new CommandError(code, `Task ${taskId} couldn't start: ${reason}`, options);
+        throw new CommandError(
+          failure.code,
+          `Task ${taskId} couldn't start: ${reason}`,
+          failure.options,
+        );
       }
       if (starting.size === 0) {
         const claim = await request("claim", machine);

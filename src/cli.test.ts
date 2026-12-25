@@ -30,17 +30,12 @@ const runCli = async (
     stdout: "pipe",
     stderr: "pipe",
   });
-  const stdout = new Response(child.stdout).text();
-  const stderr = new Response(child.stderr).text();
-  const completed = await Promise.race([
-    child.exited.then((exitCode) => ({ exitCode })),
-    Bun.sleep(10_000).then(() => null),
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
   ]);
-  if (!completed) {
-    child.kill();
-    await child.exited;
-  }
-  return { exitCode: completed?.exitCode, stdout: await stdout, stderr: await stderr };
+  return { exitCode, stdout, stderr };
 };
 
 const fixtureDirectory = await mkdtemp(join(tmpdir(), "devboxes-cli-"));
@@ -157,8 +152,7 @@ const inTerminal = async (args: string[], env: Record<string, string>) => {
       child.terminal?.write(keys);
     },
     type: (text: string) => child.terminal?.write(text),
-    exited: (milliseconds = 10_000) =>
-      Promise.race([child.exited, Bun.sleep(milliseconds).then(() => null)]),
+    exited: child.exited,
     kill: () => child.kill(),
     opened: () => Bun.file(opened).exists(),
   };
@@ -1049,8 +1043,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("Side project", "\r");
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain('"sessionId": "session-1"');
@@ -1116,8 +1109,7 @@ describe("devboxes invoke in a terminal", () => {
 
     await cli.answer("Side project", "\r");
     await cli.answer("email", "ada@example.com\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode, cli.screen()).toBe(0);
     expect(requests.at(-1)?.body).toEqual({
@@ -1132,8 +1124,7 @@ describe("devboxes invoke in a terminal", () => {
     try {
       const cli = await inTerminal(["invoke", "sessions.dispatch"], connection);
       await cli.answer("Side project", "\r");
-      const exitCode = await cli.exited();
-      cli.kill();
+      const exitCode = await cli.exited;
 
       expect(exitCode).toBe(1);
       expect(cli.screen()).toContain("projects.create");
@@ -1153,8 +1144,7 @@ describe("devboxes invoke in a terminal", () => {
     cli.type("\x7f\x7f\x7fside\r");
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode, cli.screen()).toBe(0);
     expect(requests.at(-1)?.body).toMatchObject({ organizationId: organizations[1]?.id });
@@ -1172,8 +1162,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("Side project", "\r");
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(requests.at(-1)).toEqual({
@@ -1198,8 +1187,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("instruction", "Write this week's churn report.\r\r");
     await cli.answer("projectId: The Project to start the work in.", "\x1b[B\r");
     await cli.answer("blueprint: Name of the Blueprint that runs the work.", "\x1b[B\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
     projectChosen = false;
     blueprintChosen = false;
 
@@ -1232,8 +1220,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("Side project", "\r");
     await cli.answer("tool", "\r");
     await cli.answer("clientSecret: The Client Secret of your Sentry integration.", `${secret}\r`);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).not.toContain("Sentry needs its integration's clientSecret");
@@ -1252,8 +1239,7 @@ describe("devboxes invoke in a terminal", () => {
     const cli = await inTerminal(["invoke", "alerts.connect", "--input", `@${input}`], connection);
 
     await cli.answer("Side project", "\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain("ALERT_SOURCE_INVALID");
@@ -1272,8 +1258,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("Side project", "\r");
     await cli.answer("Set which?", "\x1b[B \r");
     await cli.answer("Desk runner", "\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     const sent = { organizationId: organizations[0]?.id, projectId: "project-1" };
@@ -1297,8 +1282,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("name of another entry", "sessions\r");
     await cli.answer("resources.sessions", "\r");
     await cli.answer("name of another entry", "\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     const sent = { organizationId: organizations[0]?.id };
@@ -1319,8 +1303,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("Side project", "\r");
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
     unknownFieldChosen = false;
 
     expect(exitCode).toBe(1);
@@ -1373,8 +1356,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("instruction", "Reproduce the crash on an empty timezone.\r\r");
     await cli.answer("issue: The issue to work on, such as ENG-224 or 123.", "58\r");
     await cli.answer("inputs.dryRun", "\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
     issueRequired = false;
 
     expect(exitCode).toBe(0);
@@ -1401,8 +1383,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("organizationId", `${organizations[1]?.id}\r`);
     await cli.answer("title", "Churn report\r");
     await cli.answer("instruction", "Write this week's churn report.\r\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
     organizationsRefused = false;
 
     expect(exitCode).toBe(0);
@@ -1429,8 +1410,7 @@ describe("devboxes invoke in a terminal", () => {
     await cli.answer("auth.key", `${key}\r`);
     await cli.answer("scopes", "\x1b[B \r");
     await cli.answer("priority", "\x1b[B\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).not.toContain(key);
@@ -1565,6 +1545,16 @@ describe("devboxes connect", () => {
             signInName: "Handler",
             unavailable,
           },
+          {
+            id: "cloudflare-workers-ai",
+            name: "Cloudflare Workers AI",
+            deviceFlow: false,
+            apiKey: true,
+            plans: null,
+            signInName: null,
+            unavailable,
+            asks: [{ name: "CLOUDFLARE_ACCOUNT_ID", label: "Cloudflare account ID" }],
+          },
         ]);
       }
       if (pathname === "/api/commands/model-accounts/inspect") {
@@ -1689,8 +1679,7 @@ describe("devboxes connect", () => {
   it("refuses a sign-in URL that is not HTTP, before it shows or opens it", async () => {
     reset();
     const cli = await inTerminal(connectTo("handler"), connection);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain("INVALID_SIGN_IN_URL");
@@ -1852,8 +1841,7 @@ describe("devboxes connect", () => {
         [...connectTo(...provider), "--account", "account-endpoint"],
         connection,
       );
-      const exitCode = await cli.exited();
-      cli.kill();
+      const exitCode = await cli.exited;
 
       expect(exitCode).toBe(1);
       expect(cli.screen()).toContain(code);
@@ -1867,25 +1855,44 @@ describe("devboxes connect", () => {
     const cli = await inTerminal([...connectTo(), "--account", "account-endpoint"], connection);
 
     await cli.answer("which goes to models.example.com", `${key}\r`);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain("Paste the Lab API key, which goes to models.example.com");
     expect(cli.screen()).not.toContain(key);
   });
 
+  it("asks for what a provider's key needs beside it, before the key, and sends it under the name the API gave", async () => {
+    reset();
+    const cli = await inTerminal(connectTo("cloudflare-workers-ai"), connection);
+
+    await cli.answer("Cloudflare account ID", "acc-7\r");
+    await cli.answer("Paste the Cloudflare Workers AI API key", `${key}\r`);
+    const exitCode = await cli.exited;
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(accountWrites).toEqual([
+      {
+        operation: "/api/commands/model-accounts/add",
+        body: {
+          organizationId,
+          providerId: "cloudflare-workers-ai",
+          label: "Claude",
+          auth: { type: "api", key, metadata: { CLOUDFLARE_ACCOUNT_ID: "acc-7" } },
+        },
+      },
+    ]);
+  });
+
   it("refuses to read a key or code from a terminal that shows what is typed", async () => {
     reset();
     const cli = await inTerminal([...connectTo("anthropic"), "--json"], connection);
 
-    if ((await cli.exited(5_000)) === null) cli.type(`${key}\r\x04`);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain("INPUT_REQUIRED");
-    expect(cli.screen()).not.toContain(key);
     expect(accountWrites).toEqual([]);
   });
 
@@ -1903,8 +1910,7 @@ describe("devboxes connect", () => {
 
     await cli.answer("xAI API key", `${"\x1b[B".repeat(4)}\r`);
     await cli.answer("Paste the OpenAI API key", `${key}\r`);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     for (const option of [
@@ -1975,8 +1981,7 @@ describe("devboxes connect", () => {
     expect(await cli.shows("Choose a provider."), cli.screen()).toBe(true);
     cli.type("\x7f\x7f\x7fanthropic\r");
     await cli.answer("Paste the Anthropic API key", `${key}\r`);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(accountWrites).toMatchObject([{ body: { providerId: "anthropic" } }]);
@@ -1987,8 +1992,7 @@ describe("devboxes connect", () => {
     const cli = await inTerminal(connectTo(), connection);
 
     await cli.answer("Connect", "openai\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode, cli.screen()).toBe(0);
     expect(cli.screen()).toContain("https://sign-in.example/openai");
@@ -2006,8 +2010,7 @@ describe("devboxes connect", () => {
 
     await cli.answer("Acme", "\r");
     await cli.answer("Paste the Anthropic API key", `${key}\r`);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).not.toContain("Client workspace");
@@ -2027,8 +2030,7 @@ describe("devboxes connect", () => {
   it("has a delegation token name the Organization with --organization, since only an account session lists them", async () => {
     reset();
     const cli = await inTerminal(["connect", "anthropic"], connection);
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain(
@@ -2042,8 +2044,7 @@ describe("devboxes connect", () => {
     const cli = await inTerminal(connectTo(), connection);
 
     await cli.answer("Grok (browser sign-in)", "\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain(`PROVIDER_UNAVAILABLE: ${managersOnly}`);
@@ -2129,8 +2130,7 @@ describe("devboxes runner add", () => {
     expect(await cli.shows("Whose work should this Runner run?")).toBe(true);
     await cli.answer("Side project", "\x1b[B\r");
     await cli.answer("Start this Runner now?", "\x1b[C\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     const token = (await Bun.file(tokenFile).text()).trim();
     expect(exitCode).toBe(0);
@@ -2143,8 +2143,7 @@ describe("devboxes runner add", () => {
   });
 
   const saved = async (file: string) => {
-    for (let waited = 0; !(await Bun.file(file).exists()) && waited < 10_000; waited += 50)
-      await Bun.sleep(50);
+    while (!(await Bun.file(file).exists())) await Bun.sleep(50);
   };
 
   it("has devboxes runner listen ask for the key of a Runner registered in the dashboard, and save it where runner add does, for this user only", async () => {
@@ -2161,12 +2160,18 @@ describe("devboxes runner add", () => {
 
   it("has devboxes runner listen save a Runner key piped to it", async () => {
     const { tokenFile, env } = await runnerEnvironment();
-    await runCli(
-      ["--json", "--api", api.url.origin, "runner", "listen"],
-      env,
-      undefined,
-      "devboxes_runner_piped\n",
+    const listener = Bun.spawn(
+      [process.execPath, cliEntrypoint, "--json", "--api", api.url.origin, "runner", "listen"],
+      {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, ...env },
+        stdin: new Blob(["devboxes_runner_piped\n"]),
+        stdout: "ignore",
+        stderr: "ignore",
+      },
     );
+    await saved(tokenFile);
+    listener.kill();
 
     expect((await Bun.file(tokenFile).text()).trim()).toBe("devboxes_runner_piped");
   });
@@ -2191,8 +2196,7 @@ describe("devboxes runner add", () => {
     try {
       const { env } = await runnerEnvironment();
       const cli = await inTerminal(["runner", "add"], env);
-      const exitCode = await cli.exited();
-      cli.kill();
+      const exitCode = await cli.exited;
 
       const said =
         "You aren't a member anywhere yet. Create a team with devboxes invoke organizations.create, or list the invitations sent to you with devboxes invoke invitations.received.";
@@ -2270,8 +2274,7 @@ describe("devboxes runner add", () => {
       );
       const offering = await inTerminal(["runner", "add"], offered.env);
       const refused = await offering.shows("This devboxes CLI can't read who may add a Runner (");
-      const exitCode = await offering.exited();
-      offering.kill();
+      const exitCode = await offering.exited;
 
       expect({ added: added.exitCode, refused, exitCode }).toEqual({
         added: 0,
@@ -2328,6 +2331,7 @@ describe("devboxes runner listen", () => {
   >();
   const fixtureRunnerId = "runner-fixture";
   const containerChanges: string[] = [];
+  const vanishing = new Set<string>();
   let imagePulls = 0;
   const docker = Bun.serve({
     unix: join(fixtureDirectory, "docker.sock"),
@@ -2355,6 +2359,7 @@ describe("devboxes runner listen", () => {
       if (pathname.includes("/containers/") && !inspected) {
         if (request.method !== "GET")
           containerChanges.push(`${request.method} ${pathname.replace(/^\/v[\d.]+/, "")}`);
+        for (const id of vanishing) if (pathname.includes(id)) containers.delete(id);
         return new Response(null, { status: 204 });
       }
       if (pathname.endsWith("/info"))
@@ -3050,6 +3055,82 @@ describe("devboxes runner listen", () => {
       ],
       said: expect.stringContaining(`Task ${refused} couldn't start: Docker answered (HTTP code`),
     });
+  }, 30_000);
+
+  it("names and reports every Task whose container Docker refuses to start, and removes each container", async () => {
+    const refused = [crypto.randomUUID(), crypto.randomUUID()];
+    for (const taskId of refused)
+      containers.set(`devboxes-task-${taskId}`, executor(taskId, "created"));
+    const waiting = new Set<string>(refused);
+    const reports: object[] = [];
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({ tasks: [...waiting].map((id) => assigned(id, "queued")) });
+        if (path === "reconcile") {
+          const report = (await request.json()) as { taskId: string; observation: string };
+          if (report.observation === "start-failed") {
+            reports.push(report);
+            waiting.delete(report.taskId);
+            containers.delete(`devboxes-task-${report.taskId}`);
+          }
+          return Response.json({ status: "queued" });
+        }
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(
+      () =>
+        runner.output.stderr.split("Looking for work again in").length > 2 ||
+        runner.listener.exitCode !== null,
+    );
+
+    expect({ reports, said: runner.output.stderr.trim().split("\n") }).toEqual({
+      reports: refused.map((taskId) => ({
+        taskId,
+        observation: "start-failed",
+        reason: expect.stringMatching(/^Docker answered \(HTTP code/),
+        executorId: `devboxes-task-${taskId}`,
+        containerId: `devboxes-task-${taskId}`,
+      })),
+      said: refused.map((taskId) =>
+        expect.stringContaining(`Task ${taskId} couldn't start: Docker answered (HTTP code`),
+      ),
+    });
+    expect(containerChanges).toEqual(
+      expect.arrayContaining(refused.map((taskId) => `DELETE /containers/devboxes-task-${taskId}`)),
+    );
+  }, 60_000);
+
+  it("reports a container that vanished at its start as absent, and not as a failed start", async () => {
+    const taskId = crypto.randomUUID();
+    containers.set(`devboxes-task-${taskId}`, executor(taskId, "created"));
+    vanishing.add(`devboxes-task-${taskId}`);
+    const observations: string[] = [];
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks: observations.includes("absent") ? [] : [assigned(taskId, "queued")],
+          });
+        if (path === "reconcile") {
+          observations.push(((await request.json()) as { observation: string }).observation);
+          return Response.json({ status: "queued" });
+        }
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(() => observations.includes("absent") || runner.listener.exitCode !== null);
+
+    expect(observations).toEqual(["created", "absent"]);
   }, 30_000);
 
   it("leaves a Task whose Run status it doesn't know, and its executor, as they are, and says so once", async () => {
@@ -4109,12 +4190,13 @@ describe("devboxes signup and login", () => {
   });
   it("exits after an interactive browser sign-in while the browser opener still runs", async () => {
     const openerDirectory = join(fixtureDirectory, "opener");
-    const openerPid = join(fixtureDirectory, "opener.pid");
+    const openerStarted = join(fixtureDirectory, "opener.started");
+    const openerEnded = join(fixtureDirectory, "opener.ended");
     await mkdir(openerDirectory, { recursive: true });
     for (const name of ["open", "xdg-open"]) {
       await writeFile(
         join(openerDirectory, name),
-        `#!/bin/sh\necho $$ > ${openerPid}.tmp\nmv ${openerPid}.tmp ${openerPid}\nexec sleep 30\n`,
+        `#!/bin/sh\ntouch ${openerStarted}\nsleep 30\ntouch ${openerEnded}\n`,
         {
           mode: 0o755,
         },
@@ -4134,7 +4216,7 @@ describe("devboxes signup and login", () => {
             interval: 0,
           });
         if (pathname === "/api/auth/device/token") {
-          while (!(await Bun.file(openerPid).exists())) await Bun.sleep(50);
+          while (!(await Bun.file(openerStarted).exists())) await Bun.sleep(50);
           return Response.json({ access_token: "device-session", token_type: "Bearer" });
         }
         return Response.json({
@@ -4161,17 +4243,12 @@ describe("devboxes signup and login", () => {
       },
     );
     try {
-      const exited = await Promise.race([login.exited, Bun.sleep(10_000).then(() => null)]);
-
-      expect(exited).toBe(0);
+      expect(await login.exited).toBe(0);
+      expect(await Bun.file(openerEnded).exists()).toBe(false);
     } finally {
-      login.kill();
       await api.stop(true);
-      if (await Bun.file(openerPid).exists()) {
-        Bun.spawnSync(["kill", await Bun.file(openerPid).text()]);
-      }
     }
-  }, 20_000);
+  });
 });
 
 describe("devboxes after a refusal for an old sign-in", () => {
@@ -4289,8 +4366,7 @@ describe("devboxes after a refusal for an old sign-in", () => {
     await cli.answer("Sign in with", "\x1b[B\x1b[B\r");
     await cli.answer("Email", "owner@example.com\r");
     await cli.answer("Code sent to owner@example.com", "123456\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain('"id": "organization"');
@@ -4315,8 +4391,7 @@ describe("devboxes after a refusal for an old sign-in", () => {
     await cli.answer("Email", "owner@example.com\r");
     await cli.answer("Code sent to owner@example.com", "123456\r");
     await cli.answer("Start this Runner now?", "\x1b[C\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(0);
     expect(requests.filter((sent) => sent.includes("runners/add"))).toEqual([
@@ -4339,8 +4414,7 @@ describe("devboxes after a refusal for an old sign-in", () => {
     await cli.answer("Sign in with", "\x1b[B\x1b[B\r");
     await cli.answer("Email", "other@example.com\r");
     await cli.answer("Code sent to other@example.com", "123456\r");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain("ACCOUNT_CHANGED");
@@ -4358,8 +4432,7 @@ describe("devboxes after a refusal for an old sign-in", () => {
     );
 
     await cli.answer("Sign in with", "\x03");
-    const exitCode = await cli.exited();
-    cli.kill();
+    const exitCode = await cli.exited;
 
     expect(exitCode).toBe(1);
     expect(cli.screen()).toContain("Command cancelled.");

@@ -208,7 +208,7 @@ export const redactedSettledText = (
   while (lastWord > 0 && /\S/.test(value[lastWord - 1] ?? "")) lastWord -= 1;
   const starts = [
     lastWord,
-    value.search(/-----BEGIN[^\n]*$/),
+    value.indexOf("-----BEGIN", value.lastIndexOf("\n") + 1),
     ...watched.map((secret) => unfinishedStart(value, segmentForms(secret))),
     ...watched
       .flatMap((secret) => [...base64Forms(secret), ...hexForms(secret)])

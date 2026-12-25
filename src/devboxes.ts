@@ -1,4 +1,4 @@
-import { autocomplete, password } from "@clack/prompts";
+import { autocomplete, password, text } from "@clack/prompts";
 import type { JsonValue } from "./protocol/json";
 import { Option, type Command } from "commander";
 import Type from "typebox";
@@ -48,6 +48,7 @@ const providersSchema = Type.Array(
     plans: Type.Union([Type.String(), Type.Null()]),
     signInName: Type.Union([Type.String(), Type.Null()]),
     unavailable: Type.Union([Type.String(), Type.Null()]),
+    asks: Type.Optional(Type.Array(Type.Object({ name: Type.String(), label: Type.String() }))),
   }),
 );
 const accountSchema = Type.Object({ id: Type.String(), label: Type.String() });
@@ -416,9 +417,20 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
       accountId = result.accountId;
       connectedLabel = result.label;
     } else {
+      const metadata: Record<string, string> = {};
+      if (interactive && !replaced)
+        for (const { name, label: message } of provider.asks ?? [])
+          metadata[name] = await answered(
+            text({
+              message,
+              validate: (value) => (value?.trim() ? undefined : `Enter the ${message}.`),
+              output: process.stderr,
+            }),
+          );
       const auth = {
         type: "api",
         key: await pasted(`Paste the ${provider.name} API key`, replaced?.host),
+        ...(Object.keys(metadata).length > 0 && { metadata }),
       };
       const account = parseResponse(
         accountSchema,
