@@ -63,8 +63,10 @@ boundaries, not compatibility guarantees for retired protocols.
   `/api/internal/execution/runners` claims, assignments, stop reports, the
   Runner's events stream, and Runner heartbeat expiry. `listen` asks
   `/assignments`, `/reconcile` and `/claim` only when the events stream or
-  Docker says something changed, or at the claim answer's `wakeAt`
-  (DEC-runners-wake-and-claim). A claim hands out another Task while the machine
+  Docker says something changed (DEC-runners-wake-and-claim). A claim tells the
+  events stream when its answer changes with time alone, and the stream wakes
+  the Runner then. The answer's `wakeAt` is always null,
+  and `listen` doesn't read it. A claim hands out another Task while the machine
   sizes of the Runner's live Tasks and that Task fit what the claim says it may
   use, and one Task to a Runner that runs none. It reads the live Tasks in the
   transaction that claims, so claims that arrive together can't overfill the

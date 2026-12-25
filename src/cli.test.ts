@@ -2497,7 +2497,7 @@ describe("devboxes runner listen", () => {
             if (requests.failed) requests.retried = true;
             return path === "assignments"
               ? Response.json({ tasks: [] })
-              : Response.json({ task: null, executor: null, wakeAt: null });
+              : Response.json({ task: null, executor: null });
           },
         }),
       };
@@ -2558,7 +2558,7 @@ describe("devboxes runner listen", () => {
         if (new URL(request.url).pathname.endsWith("/assignments"))
           return Response.json({ tasks: [] });
         answered += 1;
-        return Response.json({ task: null, executor: null, wakeAt: null });
+        return Response.json({ task: null, executor: null });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -2611,7 +2611,7 @@ describe("devboxes runner listen", () => {
           );
         }
         claims += 1;
-        return Response.json({ task: null, executor: null, wakeAt: null });
+        return Response.json({ task: null, executor: null });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -2657,7 +2657,7 @@ describe("devboxes runner listen", () => {
         if (path === "release")
           return Response.json({ released: false, heldUntil: "2026-12-24T18:47:28.990Z" });
         claims += 1;
-        return Response.json({ task: null, executor: null, wakeAt: null });
+        return Response.json({ task: null, executor: null });
       },
     });
     await using runner = await spawnListener(api.url.origin, { TZ: "Europe/Berlin" });
@@ -2716,7 +2716,7 @@ describe("devboxes runner listen", () => {
         if (new URL(request.url).pathname.endsWith("/assignments"))
           return Response.json({ tasks: [] });
         claims += 1;
-        return Response.json({ task: null, executor: null, wakeAt: null });
+        return Response.json({ task: null, executor: null });
       },
     });
     await using runner = await spawnListener(api.url.origin, {}, [], () => {
@@ -2746,8 +2746,8 @@ describe("devboxes runner listen", () => {
           return Response.json({ tasks: [] });
         claims += 1;
         return claims <= 2
-          ? Response.json({ task: { id: 7 }, executor: null, wakeAt: null })
-          : Response.json({ task: null, executor: null, wakeAt: null });
+          ? Response.json({ task: { id: 7 }, executor: null })
+          : Response.json({ task: null, executor: null });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -2787,10 +2787,9 @@ describe("devboxes runner listen", () => {
           if (path === "claim") {
             claims += 1;
             const executor = absentExecutor(request);
-            if (claims > 1) return Response.json({ task: null, executor, wakeAt: null });
+            if (claims > 1) return Response.json({ task: null, executor });
             return Response.json({
               executor,
-              wakeAt: null,
               task: {
                 id: taskId,
                 executorId: null,
@@ -2870,7 +2869,7 @@ describe("devboxes runner listen", () => {
               traceparent: `00-${"1".repeat(32)}-${"2".repeat(16)}-01`,
             })),
           });
-        if (path === "claim") return Response.json({ task: null, executor, wakeAt: null });
+        if (path === "claim") return Response.json({ task: null, executor });
         if (path === "reconcile") {
           const report = (await request.json()) as { taskId: string; observation: string };
           reports.push(report);
@@ -2949,7 +2948,7 @@ describe("devboxes runner listen", () => {
           reported.push(((await request.json()) as { taskId: string }).taskId);
           return Response.json({ status: "succeeded" });
         }
-        return Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+        return Response.json({ task: null, executor: absentExecutor(request) });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -2984,7 +2983,7 @@ describe("devboxes runner listen", () => {
           reports.push((await request.json()) as { taskId: string; observation: string });
           return Response.json({ status: "archived" });
         }
-        return Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+        return Response.json({ task: null, executor: absentExecutor(request) });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -3060,7 +3059,6 @@ describe("devboxes runner listen", () => {
           claims += 1;
           return Response.json({
             executor,
-            wakeAt: null,
             task:
               failures.length === 0
                 ? {
@@ -3112,10 +3110,9 @@ describe("devboxes runner listen", () => {
         if (path === "assignments") return Response.json({ tasks: [] });
         if (path === "claim") {
           claims += 1;
-          if (claims !== 2) return Response.json({ task: null, executor, wakeAt: null });
+          if (claims !== 2) return Response.json({ task: null, executor });
           return Response.json({
             executor,
-            wakeAt: null,
             task: {
               id: taskId,
               executorId: null,
@@ -3164,7 +3161,7 @@ describe("devboxes runner listen", () => {
           if (new URL(request.url).pathname.endsWith("/assignments"))
             return Response.json({ tasks: [] });
           bodies.push(await request.json());
-          return Response.json({ task: null, executor: null, wakeAt: null });
+          return Response.json({ task: null, executor: null });
         },
       });
       return { server, bodies, [Symbol.dispose]: () => server.stop(true) };
@@ -3223,10 +3220,9 @@ describe("devboxes runner listen", () => {
         if (path === "assignments") return Response.json({ tasks: [] });
         if (path === "claim") {
           claims += 1;
-          if (claims !== 3) return Response.json({ task: null, executor, wakeAt: null });
+          if (claims !== 3) return Response.json({ task: null, executor });
           return Response.json({
             executor,
-            wakeAt: null,
             task: {
               id: taskId,
               executorId: null,
@@ -3268,33 +3264,6 @@ describe("devboxes runner listen", () => {
     });
   }, 60_000);
 
-  it("asks again at the moment the claim names, and not again while nothing changes", async () => {
-    const claimedAt: number[] = [];
-    using api = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: (request) => {
-        const path = new URL(request.url).pathname.split("/").at(-1);
-        if (path === "assignments") return Response.json({ tasks: [] });
-        if (path !== "claim") return new Response(null, { status: 404 });
-        claimedAt.push(Date.now());
-        return Response.json({
-          task: null,
-          executor: null,
-          wakeAt: claimedAt.length === 1 ? new Date(Date.now() + 1_500).toISOString() : null,
-        });
-      },
-    });
-    await using runner = await spawnListener(api.url.origin);
-    await until(() => claimedAt.length >= 2 || runner.listener.exitCode !== null);
-    await Bun.sleep(6_000);
-
-    expect({
-      claims: claimedAt.length,
-      waited: (claimedAt[1] ?? 0) - (claimedAt[0] ?? 0) >= 1_400,
-    }).toEqual({ claims: 2, waited: true });
-  }, 60_000);
-
   it("stops at once while it downloads an executor that no Task waits for", async () => {
     let downloading = false;
     using api = Bun.serve({
@@ -3315,7 +3284,7 @@ describe("devboxes runner listen", () => {
           );
         }
         if (path === "assignments") return Response.json({ tasks: [] });
-        return Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+        return Response.json({ task: null, executor: absentExecutor(request) });
       },
     });
     await using runner = await spawnListener(api.url.origin);
@@ -3403,7 +3372,7 @@ describe("devboxes runner listen", () => {
           asked = true;
           return new URL(request.url).pathname.endsWith("/assignments")
             ? Response.json({ tasks: [] })
-            : Response.json({ task: null, executor: absentExecutor(request), wakeAt: null });
+            : Response.json({ task: null, executor: absentExecutor(request) });
         },
       });
       await using runner = await spawnListener(api.url.origin, { DO_NOT_TRACK: configured });

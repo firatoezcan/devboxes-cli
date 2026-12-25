@@ -13,7 +13,7 @@ import { machineSizeResources, machineSizes } from "@devboxes/protocol/project";
 import { endedRunStatuses, runStatuses } from "@devboxes/protocol/run-statuses";
 import {
   type RunnerAssignmentsSchema,
-  type RunnerClaimSchema,
+  RunnerClaimSchema,
   runnerAnswers,
   runnerListenerHeader,
 } from "@devboxes/protocol/runner-callbacks";
@@ -332,7 +332,6 @@ export const listen = async (options: {
   };
   const reportStartFailure = (taskId: string, reason: string) =>
     api("reconcile", { taskId, observation: "start-failed", reason }).catch(refusedReport(taskId));
-  let claims = 0;
   const look = async () => {
     try {
       const startedBefore = new Set(starting.keys());
@@ -416,21 +415,16 @@ export const listen = async (options: {
       }
       if (starting.size === 0) {
         const claim = await request("claim", machine);
-        if (!Value.Check(runnerAnswers.claim, claim) && Value.Check(claimedTaskSchema, claim)) {
+        if (!Value.Check(RunnerClaimSchema, claim) && Value.Check(claimedTaskSchema, claim)) {
           const reason = unreadableAnswer(
             "the claim response",
-            describeErrors(runnerAnswers.claim, claim),
+            describeErrors(RunnerClaimSchema, claim),
           ).message;
           console.error(`Task ${claim.task.id}: ${reason}`);
           await reportStartFailure(claim.task.id, reason);
           return null;
         }
-        const { task, executor, wakeAt } = parseResponse(runnerAnswers.claim, claim, "claim");
-        const answered = ++claims;
-        if (wakeAt)
-          void Bun.sleep(new Date(wakeAt)).then(() => {
-            if (answered === claims) wake();
-          });
+        const { task, executor } = parseResponse(RunnerClaimSchema, claim, "claim");
         if (executor && executor.sha256 !== prefetched) {
           prefetched = executor.sha256;
           runtime.stageExecutor(executor).catch((error: Error) => {
