@@ -8,8 +8,8 @@ import {
   select,
   text,
 } from "@clack/prompts";
-import type { JsonValue } from "@devboxes/protocol/json";
-import { describeErrors } from "@devboxes/protocol/validation-errors";
+import type { JsonValue } from "./protocol/json";
+import { describeErrors } from "./values/validation-errors";
 import Type from "typebox";
 import Value from "typebox/value";
 
