@@ -78,8 +78,10 @@ boundaries, not compatibility guarantees for retired protocols.
   Runner while no Task's container runs on its machine. `/identify` answers
   which Runner a credential belongs to, for `devboxes runner add` and for
   `devboxes runner listen` checking a key pasted from the dashboard, and holds
-  nothing. A start that fails before the Task's container exists, the Runner reports
-  to `/reconcile` as `start-failed` with its reason. The API then holds the
+  nothing. A start that fails before the Task's container runs, the Runner reports
+  to `/reconcile` as `start-failed` with its reason, and names the container when
+  Docker created one and then refused to start it. The Runner removes that container once the API
+  has taken the report. The API then holds the
   Task from `/claim` for 1, 4 and then 15 minutes, as `recordRetry` records a
   managed retry, and hands out other Tasks that fit meanwhile. After the third
   retry it ends the Run with that reason. An executor it finds exited with a nonzero code, the

@@ -2298,6 +2298,7 @@ describe("devboxes runner listen", () => {
   >();
   const fixtureRunnerId = "runner-fixture";
   const containerChanges: string[] = [];
+  const vanishing = new Set<string>();
   let imagePulls = 0;
   const docker = Bun.serve({
     unix: join(fixtureDirectory, "docker.sock"),
@@ -2325,6 +2326,7 @@ describe("devboxes runner listen", () => {
       if (pathname.includes("/containers/") && !inspected) {
         if (request.method !== "GET")
           containerChanges.push(`${request.method} ${pathname.replace(/^\/v[\d.]+/, "")}`);
+        for (const id of vanishing) if (pathname.includes(id)) containers.delete(id);
         return new Response(null, { status: 204 });
       }
       if (pathname.endsWith("/info"))
@@ -3020,6 +3022,82 @@ describe("devboxes runner listen", () => {
       ],
       said: expect.stringContaining(`Task ${refused} couldn't start: Docker answered (HTTP code`),
     });
+  }, 30_000);
+
+  it("names and reports every Task whose container Docker refuses to start, and removes each container", async () => {
+    const refused = [crypto.randomUUID(), crypto.randomUUID()];
+    for (const taskId of refused)
+      containers.set(`devboxes-task-${taskId}`, executor(taskId, "created"));
+    const waiting = new Set<string>(refused);
+    const reports: object[] = [];
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({ tasks: [...waiting].map((id) => assigned(id, "queued")) });
+        if (path === "reconcile") {
+          const report = (await request.json()) as { taskId: string; observation: string };
+          if (report.observation === "start-failed") {
+            reports.push(report);
+            waiting.delete(report.taskId);
+            containers.delete(`devboxes-task-${report.taskId}`);
+          }
+          return Response.json({ status: "queued" });
+        }
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(
+      () =>
+        runner.output.stderr.split("Looking for work again in").length > 2 ||
+        runner.listener.exitCode !== null,
+    );
+
+    expect({ reports, said: runner.output.stderr.trim().split("\n") }).toEqual({
+      reports: refused.map((taskId) => ({
+        taskId,
+        observation: "start-failed",
+        reason: expect.stringMatching(/^Docker answered \(HTTP code/),
+        executorId: `devboxes-task-${taskId}`,
+        containerId: `devboxes-task-${taskId}`,
+      })),
+      said: refused.map((taskId) =>
+        expect.stringContaining(`Task ${taskId} couldn't start: Docker answered (HTTP code`),
+      ),
+    });
+    expect(containerChanges).toEqual(
+      expect.arrayContaining(refused.map((taskId) => `DELETE /containers/devboxes-task-${taskId}`)),
+    );
+  }, 60_000);
+
+  it("reports a container that vanished at its start as absent, and not as a failed start", async () => {
+    const taskId = crypto.randomUUID();
+    containers.set(`devboxes-task-${taskId}`, executor(taskId, "created"));
+    vanishing.add(`devboxes-task-${taskId}`);
+    const observations: string[] = [];
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks: observations.includes("absent") ? [] : [assigned(taskId, "queued")],
+          });
+        if (path === "reconcile") {
+          observations.push(((await request.json()) as { observation: string }).observation);
+          return Response.json({ status: "queued" });
+        }
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(() => observations.includes("absent") || runner.listener.exitCode !== null);
+
+    expect(observations).toEqual(["created", "absent"]);
   }, 30_000);
 
   it("leaves a Task whose Run status it doesn't know, and its executor, as they are, and says so once", async () => {
