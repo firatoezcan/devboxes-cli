@@ -1545,6 +1545,16 @@ describe("devboxes connect", () => {
             signInName: "Handler",
             unavailable,
           },
+          {
+            id: "cloudflare-workers-ai",
+            name: "Cloudflare Workers AI",
+            deviceFlow: false,
+            apiKey: true,
+            plans: null,
+            signInName: null,
+            unavailable,
+            asks: [{ name: "CLOUDFLARE_ACCOUNT_ID", label: "Cloudflare account ID" }],
+          },
         ]);
       }
       if (pathname === "/api/commands/model-accounts/inspect") {
@@ -1850,6 +1860,29 @@ describe("devboxes connect", () => {
     expect(exitCode).toBe(0);
     expect(cli.screen()).toContain("Paste the Lab API key, which goes to models.example.com");
     expect(cli.screen()).not.toContain(key);
+  });
+
+  it("asks for what a provider's key needs beside it, before the key, and sends it under the name the API gave", async () => {
+    reset();
+    const cli = await inTerminal(connectTo("cloudflare-workers-ai"), connection);
+
+    await cli.answer("Cloudflare account ID", "acc-7\r");
+    await cli.answer("Paste the Cloudflare Workers AI API key", `${key}\r`);
+    const exitCode = await cli.exited;
+    cli.kill();
+
+    expect(exitCode).toBe(0);
+    expect(accountWrites).toEqual([
+      {
+        operation: "/api/commands/model-accounts/add",
+        body: {
+          organizationId,
+          providerId: "cloudflare-workers-ai",
+          label: "Claude",
+          auth: { type: "api", key, metadata: { CLOUDFLARE_ACCOUNT_ID: "acc-7" } },
+        },
+      },
+    ]);
   });
 
   it("refuses to read a key or code from a terminal that shows what is typed", async () => {
