@@ -330,10 +330,10 @@ repository answer's `base` names the branch the Session's pull request merges
 into. The executor fetches it by name through the Task transport when it sets
 up the checkout and again before each step, as `refs/remotes/origin/<base>`,
 and drops that ref once the branch no longer exists. The agent is told of the
-base only while that ref exists. A refresh retries a refusal or a broken
-connection that time can cure, as the executor's callbacks do, for up to the
-Runner heartbeat expiry; a refresh that still fails fails the Run with Git's
-message. The publish node succeeds only when the status report
+base only while that ref exists. Every read of the repository, the first fetch
+included, is tried again after a refusal or a broken connection that time can
+cure, as the executor's callbacks are. Any other refusal fails the Run with
+Git's message. The publish node succeeds only when the status report
 that the listener received from the API accepts that ref. A push that the
 workspace's Git configuration sends elsewhere fails the node, although Git
 reports success. The report does not identify the commit the API recorded. The
