@@ -2736,6 +2736,32 @@ describe("devboxes runner listen", () => {
     }).toEqual({ exitCode: null, said: 1 });
   }, 60_000);
 
+  it("names the API's address in each line about an API it can't reach", async () => {
+    await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
+    const listener = Bun.spawn(
+      [process.execPath, cliEntrypoint, ...(await listenTo(unusedOrigin))],
+      {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, ...fixtureDocker },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "pipe",
+      },
+    );
+    let said = "";
+    for await (const chunk of listener.stderr.pipeThrough(new TextDecoderStream())) {
+      said += chunk;
+      if (said.split("\n").length > 2) listener.kill();
+    }
+
+    expect(said.trim().split("\n").slice(0, 2).sort()).toEqual(
+      [
+        "^Looking for work again in \\d+s: COMMAND_FAILED: ECONNREFUSED: ",
+        "^devboxes lost the API's wake stream, and reads it again: ECONNREFUSED: ",
+      ].map((line) => expect.stringMatching(new RegExp(`${line}.+ \\(${unusedOrigin}\\)$`))),
+    );
+  }, 30_000);
+
   it("asks again with backoff at an answer it can't read, says so once with the install link, and recovers once the answer reads", async () => {
     let claims = 0;
     using api = Bun.serve({
@@ -2832,7 +2858,9 @@ describe("devboxes runner listen", () => {
       const report = {
         taskId,
         observation: "start-failed",
-        reason: "The private executor artifact answered 404.",
+        reason: expect.stringMatching(
+          /^127\.0\.0\.1:\d+ answered 404 to the download of devboxes-executor\.$/,
+        ),
       };
       expect({
         reports,
@@ -2843,6 +2871,60 @@ describe("devboxes runner listen", () => {
     },
     60_000,
   );
+
+  it("says which Task couldn't start and which address refused its download, and blames no request to the API", async () => {
+    const taskId = crypto.randomUUID();
+    const reasons: string[] = [];
+    let claims = 0;
+    const daemon = {
+      sha256: "0".repeat(64),
+      version: "test",
+      url: `${unusedOrigin}/blobs/devboxes-executor`,
+    };
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments") return Response.json({ tasks: [] });
+        if (path === "reconcile") {
+          reasons.push(((await request.json()) as { reason: string }).reason);
+          return Response.json({ status: "queued" });
+        }
+        claims += 1;
+        return Response.json({
+          executor: daemon,
+          task:
+            claims > 1
+              ? null
+              : {
+                  ...assigned(taskId, "queued"),
+                  image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
+                  platform: "linux/amd64",
+                  machineSize: "medium",
+                  toolCache: { organizationId: "cli-test", paths: [] },
+                  daemon,
+                  claudeCode: null,
+                  traceparent: `00-${"1".repeat(32)}-${"2".repeat(16)}-01`,
+                },
+        });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(() => claims > 1 || runner.listener.exitCode !== null);
+
+    const refused = `ECONNREFUSED: .+ \\(${unusedOrigin}\\)`;
+    expect({
+      reasons,
+      said: [...new Set(runner.output.stderr.trim().split("\n"))],
+    }).toEqual({
+      reasons: [expect.stringMatching(new RegExp(`^${refused}$`))],
+      said: [
+        `^Downloading executor test ahead of its Tasks failed: ${refused}$`,
+        `^Looking for work again in \\d+s: COMMAND_FAILED: Task ${taskId} couldn't start: ${refused}$`,
+      ].map((line) => expect.stringMatching(new RegExp(line))),
+    });
+  }, 60_000);
 
   it("reports each Task's executor on its own, so a report the API refuses holds up no other Task", async () => {
     const [refused, accepted] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -2893,7 +2975,7 @@ describe("devboxes runner listen", () => {
     await until(
       () =>
         reports.some(({ taskId }) => taskId === accepted) ||
-        runner.output.stderr.split("Asking the API failed").length > 2 ||
+        runner.output.stderr.split("Looking for work again in").length > 2 ||
         runner.listener.exitCode !== null,
     );
 
@@ -2930,6 +3012,45 @@ describe("devboxes runner listen", () => {
     containerId: null,
     status,
   });
+
+  it("reports a finished Task's executor also while another Task's container doesn't start", async () => {
+    const [refused, finished] = [crypto.randomUUID(), crypto.randomUUID()];
+    containers.set(`devboxes-task-${refused}`, executor(refused, "created"));
+    containers.set(`devboxes-task-${finished}`, executor(finished, "exited"));
+    const reports: { taskId: string; observation: string }[] = [];
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1);
+        if (path === "assignments")
+          return Response.json({
+            tasks: [assigned(refused, "queued"), assigned(finished, "succeeded")],
+          });
+        if (path === "reconcile") {
+          const { taskId, observation } = (await request.json()) as (typeof reports)[number];
+          reports.push({ taskId, observation });
+          return Response.json({ status: taskId === refused ? "queued" : "succeeded" });
+        }
+        return Response.json({ task: null, executor: null });
+      },
+    });
+    await using runner = await spawnListener(api.url.origin);
+    await until(
+      () =>
+        runner.output.stderr.includes("Looking for work again in") ||
+        runner.listener.exitCode !== null,
+    );
+    containers.delete(`devboxes-task-${refused}`);
+
+    expect({ reports: reports.slice(0, 2), said: runner.output.stderr }).toEqual({
+      reports: [
+        { taskId: refused, observation: "created" },
+        { taskId: finished, observation: "stopped" },
+      ],
+      said: expect.stringContaining(`Task ${refused} couldn't start: Docker answered (HTTP code`),
+    });
+  }, 30_000);
 
   it("leaves a Task whose Run status it doesn't know, and its executor, as they are, and says so once", async () => {
     const [unknown, known] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -3616,13 +3737,9 @@ describe("devboxes mcp", () => {
 });
 
 describe("devboxes failure report", () => {
-  it("names the cause of an unexpected failure", async () => {
-    const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-    const origin = closed.url.origin;
-    await closed.stop(true);
-
+  it("names the cause of a failed connection, and the address it couldn't reach", async () => {
     const result = await runCli(["--json", "commands"], {
-      DEVBOXES_API_URL: origin,
+      DEVBOXES_API_URL: unusedOrigin,
       DEVBOXES_TOKEN: "scoped",
     });
 
@@ -3630,7 +3747,9 @@ describe("devboxes failure report", () => {
     expect(JSON.parse(result.stderr)).toMatchObject({
       error: {
         code: "COMMAND_FAILED",
-        message: expect.stringMatching(/^ECONNREFUSED: (?!ECONNREFUSED)/),
+        message: expect.stringMatching(
+          new RegExp(`^ECONNREFUSED: (?!ECONNREFUSED).+ \\(${unusedOrigin}\\)$`),
+        ),
       },
     });
   });

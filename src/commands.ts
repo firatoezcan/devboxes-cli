@@ -107,6 +107,21 @@ const inputsBodySchema = Type.Object({
   inputs: Type.Optional(Type.Record(Type.String(), JsonValueSchema)),
 });
 const systemErrorSchema = Type.Object({ code: Type.String() });
+const failedFetchSchema = Type.Object({ path: Type.String({ pattern: "^https?://" }) });
+const dockerAnswerSchema = Type.Object({ statusCode: Type.Number() });
+
+export const reasonOf = (cause: Error) => {
+  const said = cause.message.trim() || cause.name;
+  if (cause instanceof CommandError) return said;
+  if (Value.Check(dockerAnswerSchema, cause)) return `Docker answered ${said}`;
+  const reason =
+    Value.Check(systemErrorSchema, cause) && !said.includes(cause.code)
+      ? `${cause.code}: ${said}`
+      : said;
+  return Value.Check(failedFetchSchema, cause)
+    ? `${reason} (${new URL(cause.path).origin})`
+    : reason;
+};
 export type CommandDescription = {
   commands: CatalogCommand[];
   unreadable: { operationId: string; problem: string }[];
@@ -145,10 +160,12 @@ export class CommandError extends Error {
   static from(cause: unknown) {
     if (cause instanceof CommandError) return cause;
     if (!(cause instanceof Error)) return new CommandError("COMMAND_FAILED", String(cause));
-    const kind = Value.Check(systemErrorSchema, cause) ? cause.code : cause.name;
+    const reason = reasonOf(cause);
     return new CommandError(
       "COMMAND_FAILED",
-      cause.message.includes(kind) ? cause.message : `${kind}: ${cause.message}`,
+      Value.Check(systemErrorSchema, cause) || reason.includes(cause.name)
+        ? reason
+        : `${cause.name}: ${reason}`,
     );
   }
 
