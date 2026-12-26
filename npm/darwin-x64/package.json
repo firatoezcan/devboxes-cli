@@ -1,6 +1,6 @@
 {
   "name": "@devboxes/cli-darwin-x64",
-  "version": "0.22.3",
+  "version": "0.22.4",
   "description": "devboxes CLI native binary for macOS x64.",
   "license": "MIT",
   "repository": {

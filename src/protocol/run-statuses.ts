@@ -96,6 +96,17 @@ export const runReviewLine = (
   }
 };
 
+export const unpassedChecks = ({
+  failingChecks,
+  checksNotRun,
+}: {
+  readonly failingChecks: readonly string[];
+  readonly checksNotRun: readonly string[];
+}) => ({
+  failed: failingChecks.filter((name) => !checksNotRun.includes(name)),
+  notRun: failingChecks.filter((name) => checksNotRun.includes(name)),
+});
+
 export const byCreatedAt = (
   left: { readonly createdAt: string },
   right: { readonly createdAt: string },

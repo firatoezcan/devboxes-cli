@@ -153,7 +153,11 @@ export const listen = async (options: {
     if (!gateway || !gatewayIsLocal)
       throw new CommandError(
         "DOCKER_ENGINE_UNSUPPORTED",
-        `Task containers of the Docker engine "${engine.OperatingSystem}" cannot reach this host. Self-hosted Runners need Docker Desktop, OrbStack or a native Linux Docker Engine.`,
+        `Task containers of the Docker engine "${engine.OperatingSystem}" cannot reach this host. ${
+          process.platform === "win32"
+            ? "On Windows, run devboxes inside WSL 2 with Docker available there, and add the Runner there."
+            : "Self-hosted Runners need Docker Desktop, OrbStack or a native Linux Docker Engine."
+        }`,
       );
     hostname = gateway;
   }
