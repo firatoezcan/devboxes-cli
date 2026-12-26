@@ -1,5 +1,18 @@
 # devboxes
 
+## 0.23.0
+
+### Minor Changes
+
+- b4edc17: After it connects a model account, `devboxes connect` asks which model work and Chat should run on, if your Organization has none selected.
+
+### Patch Changes
+
+- 034105a: `devboxes runner add` tells you when your Projects will run on the computer, and with `--json` it lists them in `projects`.
+- 341c5f4: `devboxes runner listen` says which Runner is online and for which Organization, and asks for a new key in the terminal when devboxes no longer accepts the saved one.
+- ae1c909: When Docker refuses to start a Run's container again, the Run ends with Docker's reason instead of telling you to update the CLI.
+- 94d2975: When your Organization's usage is used up, the CLI says in your time when it renews or when your plan ends.
+
 ## 0.22.4
 
 ### Patch Changes
