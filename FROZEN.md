@@ -445,10 +445,11 @@ A Run or work turn restores its Project's tool cache beside its work, and no
 node waits for it. Each path is unpacked under another name and renamed to its
 place once it's complete, unless a tool has filled that place by then. After its
 last node the Run takes its final checkpoint, ends a restore that's still under
-way and then saves the paths that changed. It leaves a path's archive as it is
-when that archive wasn't put in place in this Run, whatever the reason. Only an
-archive that the object store no longer has, or whose digest differs from the
-recorded one, is replaced. A SIGTERM interrupts the save, and
+way and then saves the paths that changed. A link that leads out of a path is no
+change by itself, and an absolute link always counts as leading out. The Run leaves a path's archive as it is when that archive
+wasn't put in place in this Run, whatever the reason. Only an archive that the
+object store no longer has, or whose digest differs from the recorded one, is
+replaced. A SIGTERM interrupts the save, and
 the API refuses the save of a cancelled Run. `/tool-cache` returns each cached
 home path with a signed read URL for its current archive on the executor's
 platform. `/tool-cache-upload` signs an archive's upload, and `/tool-cache-ack`
@@ -460,8 +461,8 @@ Runner keeps each path in a Docker volume on its machine named by the
 Organization, the platform and the path, which the Tasks of that Organization's
 Projects there share. Before a Task starts, the Runner gives each such volume
 and the folders above its mount to the agent's uid. At the Run's end the
-executor scans a mounted path that changed for sensitive secret values, as it
-scans an archive, and empties it when it holds one. Binding a Project to a
+executor scans a mounted path that changed, by such a link too, for sensitive
+secret values, as it scans an archive, and empties it when it holds one. Binding a Project to a
 Runner supersedes its archives.
 `/tool-cache` also returns `entryLimit`: without a paid plan, the largest
 archive of one path that `/tool-cache-upload` registers (`bytes`) and the reason
