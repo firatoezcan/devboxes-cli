@@ -432,9 +432,14 @@ behavior. Do not add tests that pin protocol values.
 
 ## Tool cache
 
-A Run or work turn restores its Project's tool cache after the repository
-checkout and before any node. After its last node it takes its final checkpoint
-first and then saves the paths that changed. A SIGTERM interrupts the save, and
+A Run or work turn restores its Project's tool cache beside its work, and no
+node waits for it. Each path is unpacked under another name and renamed to its
+place once it's complete, unless a tool has filled that place by then. After its
+last node the Run takes its final checkpoint, ends a restore that's still under
+way and then saves the paths that changed. It leaves a path's archive as it is
+when that archive wasn't put in place in this Run, whatever the reason. Only an
+archive that the object store no longer has, or whose digest differs from the
+recorded one, is replaced. A SIGTERM interrupts the save, and
 the API refuses the save of a cancelled Run. `/tool-cache` returns each cached
 home path with a signed read URL for its current archive on the executor's
 platform. `/tool-cache-upload` signs an archive's upload, and `/tool-cache-ack`
@@ -459,8 +464,8 @@ outcome without registering it. `/tool-cache-upload` checks the plan again when
 the archive is registered and refuses a larger declared archive with
 `TOOL_CACHE_ENTRY_TOO_LARGE`.
 Every tool cache failure, including an API without these routes, becomes part
-of a notice and never fails the Run. The restore notice is a section of the
-Run's first prompt, after its instruction, so it never takes a model turn of its
-own; the save notice follows the save. A Session's transcript leaves both out,
+of a notice and never fails the Run. A section of the Run's first prompt, after
+its instruction, names the paths that the Run saves; the notice at its end says
+what was saved and what couldn't be restored. A Session's transcript leaves both out,
 and its events keep them. `verify:workspace-image`
 proves the restore, the save after the checkpoint, and a SIGTERM during a save.
