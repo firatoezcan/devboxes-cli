@@ -1,5 +1,11 @@
 # devboxes
 
+## 0.22.4
+
+### Patch Changes
+
+- ab91c83: On Windows, `devboxes runner listen` now tells you to run it inside WSL 2 when it can't use the machine's Docker. Before, it only named the Docker engines that work.
+
 ## 0.22.3
 
 ### Patch Changes
