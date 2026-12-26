@@ -2290,12 +2290,17 @@ describe("devboxes runner add", () => {
         {
           runner: { id: "runner-1", name: body.name },
           token: `devboxes_runner_${registrations.length}_${crypto.randomUUID()}`,
+          projects: registrations.length === 1 ? shops : [],
         },
         { status: 201 },
       );
     },
   });
   afterAll(() => api.stop(true));
+  const shops = [
+    { id: "project-shop", name: "Shop" },
+    { id: "project-website", name: "Website" },
+  ];
   const runnerEnvironment = async () => {
     const config = await mkdtemp(join(fixtureDirectory, "runner-"));
     return {
@@ -2309,7 +2314,7 @@ describe("devboxes runner add", () => {
     };
   };
 
-  it("offers the Organizations whose role runners.add's contract names, names the Runner after the computer, saves its key for this user only, and leaves starting for later", async () => {
+  it("offers the Organizations whose role runners.add's contract names, names the Runner after the computer, says when the Projects run on it, saves its key for this user only, and leaves starting for later", async () => {
     registrations.length = 0;
     const { tokenFile, env } = await runnerEnvironment();
     const cli = await inTerminal(["runner", "add"], env);
@@ -2325,6 +2330,7 @@ describe("devboxes runner add", () => {
     expect(token).toStartWith("devboxes_runner_1_");
     expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
     expect(cli.screen()).toContain(tokenFile);
+    expect(cli.screen()).toContain("Once it's running, your Projects run on it.");
     expect(cli.screen()).toContain("Start it later with: devboxes runner listen");
     expect(cli.screen()).not.toContain(token);
   });
@@ -2428,6 +2434,7 @@ describe("devboxes runner add", () => {
     expect(added.exitCode).toBe(0);
     expect(JSON.parse(added.stdout)).toEqual({
       runner: { id: "runner-1", name: "Build server" },
+      projects: shops,
       tokenFile,
     });
     expect(again.exitCode).toBe(1);
@@ -2435,7 +2442,7 @@ describe("devboxes runner add", () => {
     expect(registrations).toEqual([{ organizationId: organizations[0]?.id, name: "Build server" }]);
   });
 
-  it("names a Runner added outside a terminal without --name after the computer", async () => {
+  it("names a Runner added outside a terminal without --name after the computer, and answers the Projects that will run on it", async () => {
     registrations.length = 0;
     const { env } = await runnerEnvironment();
 
@@ -2444,9 +2451,10 @@ describe("devboxes runner add", () => {
       env,
     );
 
-    expect([added.exitCode, registrations]).toEqual([
+    expect([added.exitCode, registrations, JSON.parse(added.stdout).projects]).toEqual([
       0,
       [{ organizationId: organizations[0]?.id, name: hostname() }],
+      shops,
     ]);
   });
 
@@ -4511,7 +4519,11 @@ describe("devboxes after a refusal for an old sign-in", () => {
         });
       if (authorization === "Bearer fresh-session" && pathname === "/api/commands/runners/add")
         return Response.json(
-          { runner: { id: "runner-1", name: "build-server" }, token: "devboxes_runner_added" },
+          {
+            runner: { id: "runner-1", name: "build-server" },
+            token: "devboxes_runner_added",
+            projects: [],
+          },
           { status: 201 },
         );
       return authorization === "Bearer fresh-session"

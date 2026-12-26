@@ -27,6 +27,7 @@ const savedTokenFile = () => join(runnerDirectory(), "token");
 const registeredSchema = Type.Object({
   runner: Type.Object({ id: Type.String(), name: Type.String() }),
   token: Type.String({ minLength: 1 }),
+  projects: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
 });
 
 const keyWorks = async (origin: string, token: string) => {
@@ -193,7 +194,11 @@ export const addRunnerCommands = (program: Command, logIn: LogIn) => {
       { question: "Whose work should this Runner run?", deed: "add a Runner" },
       options.organization,
     );
-    const { runner: added, token } = parseResponse(
+    const {
+      runner: added,
+      token,
+      projects,
+    } = parseResponse(
       registeredSchema,
       (
         await invokeCommand(
@@ -209,12 +214,13 @@ export const addRunnerCommands = (program: Command, logIn: LogIn) => {
     );
     await writeSecretFile({ path: tokenFile, contents: `${token}\n`, tmpPrefix: "token." });
     if (options.json) {
-      await writeOutput(`${JSON.stringify({ runner: added, tokenFile })}\n`);
+      await writeOutput(`${JSON.stringify({ runner: added, tokenFile, projects })}\n`);
       return;
     }
     await writeOutput(
       `Added ${added.name} to ${organization.name}. The Runner's key is saved in ${tokenFile}, and only your user account can read it.\n`,
     );
+    if (projects.length > 0) await writeOutput("Once it's running, your Projects run on it.\n");
     const start =
       interactive && (await confirm({ message: "Start this Runner now?", output: process.stderr }));
     if (start !== true) {
