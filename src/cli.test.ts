@@ -458,6 +458,45 @@ describe("devboxes invoke", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ status: 200, data: [] });
   });
 
+  it("says when used-up usage renews and when a plan ends on the computer's clock, and leaves the clock the API chose for the member", async () => {
+    await writeFile(dispatchInput, "{}");
+    const refusedWith = async (sentence: string, details: JsonValue) => {
+      using refusing = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () =>
+          Response.json(
+            { error: { code: "COMPUTE_CREDIT_EXHAUSTED", message: sentence, details } },
+            { status: 409 },
+          ),
+      });
+      const result = await runCli(dispatch, {
+        DEVBOXES_API_URL: refusing.url.origin,
+        DEVBOXES_TOKEN: "scoped",
+        TZ: "Europe/Berlin",
+      });
+      return result.stderr.trim();
+    };
+    const at = "2026-12-31T23:00:00.000Z";
+
+    expect({
+      renews: await refusedWith("The usage renews on December 31, 2026 at 23:00 UTC.", {
+        renewsAt: at,
+      }),
+      ends: await refusedWith("The plan ends on December 31, 2026 at 23:00 UTC.", { endsAt: at }),
+      onTheMembersClock: await refusedWith(
+        "The usage renews on January 1, 2027 at 08:00 Tokyo time.",
+        { renewsAt: at },
+      ),
+    }).toEqual({
+      renews:
+        "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The usage renews on January 1, 2027 at 00:00 Berlin time.",
+      ends: "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The plan ends on January 1, 2027 at 00:00 Berlin time.",
+      onTheMembersClock:
+        "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The usage renews on January 1, 2027 at 08:00 Tokyo time.",
+    });
+  });
+
   it("reports a concurrent modification as retryable", async () => {
     await writeFile(dispatchInput, "{}");
     const human = await runCli(dispatch, connection);
