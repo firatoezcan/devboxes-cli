@@ -109,9 +109,9 @@ boundaries, not compatibility guarantees for retired protocols.
 - `apps/firops-api/src/execution/capabilities.ts` owns the capability
   callbacks: `/capabilities` lists the Run's capabilities with their one-line
   summaries and narrowed argument schemas, and `/capability` runs one. It is
-  the authority for a capability's `nodes`: in a Run that carries a workspace,
-  it refuses a call with `CAPABILITY_NOT_IN_STEP` unless one of those agent
-  nodes runs. A Review's check runs no step, so `nodes` does not apply there.
+  the authority for a capability's `nodes`: it refuses a call with
+  `CAPABILITY_NOT_IN_STEP` unless one of those agent nodes runs. The reads of a
+  Review's check and of its work turns reach a Run without `nodes`.
   The executor names those steps to the agent and refuses the call outside them
   before it reaches the API.
 - `apps/firops-api/src/execution/tool-cache.ts` owns the tool cache callbacks:
