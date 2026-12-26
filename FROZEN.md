@@ -418,7 +418,7 @@ plugin it didn't load and each provider whose settings it ignored.
 Configured local MCP servers and formatters run as separate uid 1001 processes.
 The executor itself connects to configured remote MCP servers and downloads
 skills from configured URLs. On a Runner, it also sends the agent's web searches
-to Exa at `mcp.exa.ai`. Those requests carry only values from the configuration
+to Exa at `mcp.exa.ai` while the Organization has web search on. Those requests carry only values from the configuration
 and the agent.
 
 The existing Workspace Image qualification owner verifies the native runtime
