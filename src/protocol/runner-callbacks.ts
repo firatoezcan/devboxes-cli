@@ -57,7 +57,11 @@ export const RunnerReleaseSchema = Type.Union([
   }),
 ]);
 
-export const RunnerIdentitySchema = Type.Object({ id: Type.String() });
+export const RunnerIdentitySchema = Type.Object({
+  id: Type.String(),
+  name: Type.Optional(Type.String()),
+  organization: Type.Optional(Type.String()),
+});
 
 export const runnerAnswers = {
   claim: Type.Object({ ...RunnerClaimSchema.properties, wakeAt: Type.Null() }),

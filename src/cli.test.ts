@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { JsonValue } from "./protocol/json";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -456,6 +456,45 @@ describe("devboxes invoke", () => {
 
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ status: 200, data: [] });
+  });
+
+  it("says when used-up usage renews and when a plan ends on the computer's clock, and leaves the clock the API chose for the member", async () => {
+    await writeFile(dispatchInput, "{}");
+    const refusedWith = async (sentence: string, details: JsonValue) => {
+      using refusing = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () =>
+          Response.json(
+            { error: { code: "COMPUTE_CREDIT_EXHAUSTED", message: sentence, details } },
+            { status: 409 },
+          ),
+      });
+      const result = await runCli(dispatch, {
+        DEVBOXES_API_URL: refusing.url.origin,
+        DEVBOXES_TOKEN: "scoped",
+        TZ: "Europe/Berlin",
+      });
+      return result.stderr.trim();
+    };
+    const at = "2026-12-31T23:00:00.000Z";
+
+    expect({
+      renews: await refusedWith("The usage renews on December 31, 2026 at 23:00 UTC.", {
+        renewsAt: at,
+      }),
+      ends: await refusedWith("The plan ends on December 31, 2026 at 23:00 UTC.", { endsAt: at }),
+      onTheMembersClock: await refusedWith(
+        "The usage renews on January 1, 2027 at 08:00 Tokyo time.",
+        { renewsAt: at },
+      ),
+    }).toEqual({
+      renews:
+        "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The usage renews on January 1, 2027 at 00:00 Berlin time.",
+      ends: "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The plan ends on January 1, 2027 at 00:00 Berlin time.",
+      onTheMembersClock:
+        "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The usage renews on January 1, 2027 at 08:00 Tokyo time.",
+    });
   });
 
   it("reports a concurrent modification as retryable", async () => {
@@ -1439,6 +1478,11 @@ describe("devboxes connect", () => {
   let startedLabel: string | undefined;
   const completions: unknown[] = [];
   const accountWrites: { operation: string; body: unknown }[] = [];
+  const chosen = [{ accountId: "account-0", modelId: "earlier-model" }];
+  let candidates: object[] = chosen;
+  let refused: { path: string; status: number; code: string; message: string } | undefined;
+  const selections: string[] = [];
+  let pausedAccounts: { accountId: string; label: string; pausedUntil: string }[] = [];
   const operation = (operationId: string) => ({
     operationId,
     "x-devboxes": {
@@ -1463,6 +1507,9 @@ describe("devboxes connect", () => {
               "model-accounts.connect-complete",
               "model-accounts.add",
               "model-accounts.update",
+              "model-accounts.models",
+              "chat.policy",
+              "chat.configure-policy",
               "organizations.list",
             ].map(operation),
           ),
@@ -1602,6 +1649,31 @@ describe("devboxes connect", () => {
           },
         );
       }
+      if (pathname === refused?.path) {
+        const { status, code, message } = refused;
+        return Response.json({ error: { code, message } }, { status });
+      }
+      if (pathname === "/api/commands/chat/policy")
+        return Response.json({ enabled: true, candidates });
+      if (pathname === "/api/commands/model-accounts/models")
+        return Response.json(
+          [
+            { accountId: "account-0", modelId: "other", name: "Other", contextTokens: 400_000 },
+            { accountId: "account-2", modelId: "small", name: "Small", contextTokens: 128_000 },
+            { accountId: "account-2", modelId: "large", name: "Large", contextTokens: 400_000 },
+          ].map((model) => ({
+            ...model,
+            providerId: "anthropic",
+            efforts: [],
+            ...(selections.at(-1)?.includes(model.modelId) && {
+              newWork: { state: model.modelId === "small" ? "chat-only" : "runs" },
+            }),
+          })),
+        );
+      if (pathname === "/api/commands/chat/configure-policy") {
+        selections.push(await request.text());
+        return Response.json({ enabled: true, candidates: [], pausedAccounts });
+      }
       const written = await request.json();
       accountWrites.push({ operation: pathname, body: written });
       return Response.json({
@@ -1627,6 +1699,10 @@ describe("devboxes connect", () => {
   const reset = () => {
     manages = true;
     completeAnswers = [];
+    candidates = chosen;
+    refused = undefined;
+    pausedAccounts = [];
+    selections.length = 0;
     starts.length = 0;
     completions.length = 0;
     accountWrites.length = 0;
@@ -1645,6 +1721,156 @@ describe("devboxes connect", () => {
     expect(result.stdout).toBe("Connected Claude as model account account-1.\n");
     expect(`${result.stdout}${result.stderr}`).not.toContain(code);
     expect(completions).toEqual([{ organizationId, attemptId: "attempt-1", code }]);
+  });
+
+  const connectWithoutModel = async () => {
+    reset();
+    candidates = [];
+    const cli = await inTerminal(connectTo("anthropic"), { ...connection, TZ: "Europe/Berlin" });
+    await cli.answer("Paste the Anthropic API key", `${key}\r`);
+    return cli;
+  };
+  const where = `${api.url.origin}/settings/chat?organization=${organizationId}`;
+  const select = `Select one at ${where} or with devboxes invoke chat.configure-policy.`;
+  const question = "Which model should work and Chat run on?";
+  const lastLine = (screen: string) =>
+    Bun.stripANSI(screen).replaceAll("\r", "").trimEnd().split("\n").at(-1);
+
+  it.each([
+    {
+      picks: "Large",
+      keys: "\x1b[B\x1b[B\r",
+      modelId: "large",
+      says: "Work and Chat run on Large.",
+    },
+    {
+      picks: "Small, which only Chat can use",
+      keys: "\x1b[B\r",
+      modelId: "small",
+      says: `Chat runs on Small. No model is selected for work yet. ${select}`,
+    },
+  ])(
+    "asks which of the new account's models to use while none is selected, and says what the API runs on it: $picks",
+    async ({ keys, modelId, says }) => {
+      const cli = await connectWithoutModel();
+      await cli.answer(question, keys);
+
+      expect(await cli.exited).toBe(0);
+      expect({
+        offersAnotherAccounts: Bun.stripANSI(cli.screen()).includes("Other"),
+        says: lastLine(cli.screen()),
+        selections: selections.map((selection) => JSON.parse(selection)),
+      }).toEqual({
+        offersAnotherAccounts: false,
+        says,
+        selections: [{ organizationId, candidates: [{ accountId: "account-2", modelId }] }],
+      });
+    },
+  );
+
+  it("marks a model that is too small for work while it's highlighted", async () => {
+    const cli = await connectWithoutModel();
+    await cli.answer(question, "\x1b[B");
+    const marked = await cli.shows("Chat only");
+    cli.type("\x1b");
+
+    expect(await cli.exited).toBe(0);
+    expect(marked).toBe(true);
+  });
+
+  it.each([
+    { left: "with Enter", keys: "\r" },
+    { left: "with Esc", keys: "\x1b" },
+  ])(
+    "ends well and says where to select a model when the person leaves the question $left",
+    async ({ keys }) => {
+      const cli = await connectWithoutModel();
+      await cli.answer(question, keys);
+
+      expect(await cli.exited).toBe(0);
+      expect(lastLine(cli.screen())).toBe(`No model is selected yet. ${select}`);
+      expect(selections).toEqual([]);
+    },
+  );
+
+  it("keeps asking for a model when Enter finds none", async () => {
+    const cli = await connectWithoutModel();
+    await cli.answer(question, "zzz\r");
+    const asked = await cli.shows("Choose a model.");
+    cli.type("\x7f\x7f\x7flarge\r");
+
+    expect(await cli.exited).toBe(0);
+    expect({ asked, says: lastLine(cli.screen()) }).toEqual({
+      asked: true,
+      says: "Work and Chat run on Large.",
+    });
+  });
+
+  it("says until when the account's limit is used up, so nobody starts work that waits", async () => {
+    const cli = await connectWithoutModel();
+    pausedAccounts = [
+      { accountId: "account-2", label: "Claude", pausedUntil: "2026-12-28T13:30:00.000Z" },
+    ];
+    await cli.answer(question, "\x1b[B\x1b[B\r");
+
+    expect(await cli.exited).toBe(0);
+    expect(lastLine(cli.screen())).toBe(
+      "Large is selected. Claude has used up its limit until 28 Dec 2026, 14:30, so nothing runs on it before then.",
+    );
+  });
+
+  it("ends well and says why when Chat can't run the model", async () => {
+    const message = "Chat cannot run anthropic models yet. Choose a model from another provider.";
+    const cli = await connectWithoutModel();
+    refused = {
+      path: "/api/commands/chat/configure-policy",
+      status: 409,
+      code: "CHAT_PROVIDER_UNSUPPORTED",
+      message,
+    };
+    await cli.answer(question, "\x1b[B\x1b[B\r");
+
+    expect(await cli.exited).toBe(0);
+    expect(lastLine(cli.screen())).toBe(`${message} ${select}`);
+  });
+
+  const connected = (flags: readonly string[]) =>
+    flags.length > 0
+      ? `${JSON.stringify({ status: "completed", accountId: "account-2" })}\n`
+      : "Connected Claude as model account account-2.\n";
+  const script = (flags: readonly string[]) =>
+    runCli([...connectTo("anthropic"), ...flags], connection, undefined, `${key}\n`);
+
+  it.each([{ flags: [] }, { flags: ["--json"] }])(
+    "asks a script for no model while none is selected, and says where to select one: $flags",
+    async ({ flags }) => {
+      reset();
+      candidates = [];
+
+      expect(await script(flags)).toEqual({
+        exitCode: 0,
+        stdout: connected(flags),
+        stderr: `No model is selected yet. ${select}\n`,
+      });
+      expect(selections).toEqual([]);
+    },
+  );
+
+  it("ends well for a token that may connect an account but not read the Chat policy, and says where to look", async () => {
+    reset();
+    const message = "This delegation does not authorize the command.";
+    refused = {
+      path: "/api/commands/chat/policy",
+      status: 403,
+      code: "DELEGATION_UNAVAILABLE",
+      message,
+    };
+
+    expect(await script([])).toEqual({
+      exitCode: 0,
+      stdout: connected([]),
+      stderr: `devboxes couldn't check whether a model is selected: ${message} See ${where}.\n`,
+    });
   });
 
   it("refuses a provider the person can't connect, with the reason, before it starts a sign-in or reads a key", async () => {
@@ -2103,12 +2329,17 @@ describe("devboxes runner add", () => {
         {
           runner: { id: "runner-1", name: body.name },
           token: `devboxes_runner_${registrations.length}_${crypto.randomUUID()}`,
+          projects: registrations.length === 1 ? shops : [],
         },
         { status: 201 },
       );
     },
   });
   afterAll(() => api.stop(true));
+  const shops = [
+    { id: "project-shop", name: "Shop" },
+    { id: "project-website", name: "Website" },
+  ];
   const runnerEnvironment = async () => {
     const config = await mkdtemp(join(fixtureDirectory, "runner-"));
     return {
@@ -2122,7 +2353,7 @@ describe("devboxes runner add", () => {
     };
   };
 
-  it("offers the Organizations whose role runners.add's contract names, names the Runner after the computer, saves its key for this user only, and leaves starting for later", async () => {
+  it("offers the Organizations whose role runners.add's contract names, names the Runner after the computer, says when the Projects run on it, saves its key for this user only, and leaves starting for later", async () => {
     registrations.length = 0;
     const { tokenFile, env } = await runnerEnvironment();
     const cli = await inTerminal(["runner", "add"], env);
@@ -2138,6 +2369,7 @@ describe("devboxes runner add", () => {
     expect(token).toStartWith("devboxes_runner_1_");
     expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
     expect(cli.screen()).toContain(tokenFile);
+    expect(cli.screen()).toContain("Once it's running, your Projects run on it.");
     expect(cli.screen()).toContain("Start it later with: devboxes runner listen");
     expect(cli.screen()).not.toContain(token);
   });
@@ -2191,6 +2423,81 @@ describe("devboxes runner add", () => {
     expect(await Bun.file(tokenFile).exists()).toBe(false);
   });
 
+  const savedKey = async (key: string) => {
+    const { tokenFile, env } = await runnerEnvironment();
+    await mkdir(dirname(tokenFile), { recursive: true, mode: 0o700 });
+    await writeFile(tokenFile, `${key}\n`, { mode: 0o600 });
+    return { env, kept: async () => (await Bun.file(tokenFile).text()).trim(), tokenFile };
+  };
+
+  it("has devboxes runner listen ask for a new key in a terminal once devboxes refuses the saved one, and replace it only with a key that devboxes accepts", async () => {
+    refusedKeys.add("devboxes_runner_removed").add("devboxes_runner_mistyped");
+    const { env, kept } = await savedKey("devboxes_runner_removed");
+    const listenAgain = () => inTerminal(["--api", api.url.origin, "runner", "listen"], env);
+    const asks = "devboxes no longer accepts the saved key. Paste the new one:";
+
+    const refused = [];
+    for (const typed of ["devboxes_runner_mistyped", ""]) {
+      const answered = await listenAgain();
+      await answered.answer(asks, `${typed}\r`);
+      refused.push({
+        exitCode: await answered.exited,
+        pastesTheWholeKeyNext: answered
+          .screen()
+          .replace(/\s+/g, " ")
+          .includes("Run devboxes runner listen again and paste the whole key."),
+        kept: await kept(),
+      });
+    }
+    const pasted = await listenAgain();
+    await pasted.answer(asks, "devboxes_runner_registered_again\r");
+    while ((await kept()) === "devboxes_runner_removed") await Bun.sleep(50);
+    pasted.kill();
+
+    const keeps = { exitCode: 1, pastesTheWholeKeyNext: true, kept: "devboxes_runner_removed" };
+    expect({ refused, kept: await kept() }).toEqual({
+      refused: [keeps, keeps],
+      kept: "devboxes_runner_registered_again",
+    });
+  });
+
+  it("ends devboxes runner listen without a terminal once devboxes refuses the saved key, saying why and where a new one comes from, and keeps the file", async () => {
+    refusedKeys.add("devboxes_runner_removed");
+    const { env, kept, tokenFile } = await savedKey("devboxes_runner_removed");
+    const result = await runCli(["--json", "--api", api.url.origin, "runner", "listen"], env);
+
+    expect({ exitCode: result.exitCode, said: JSON.parse(result.stderr) }).toMatchObject({
+      exitCode: 1,
+      said: {
+        error: {
+          code: "RUNNER_KEY_REFUSED",
+          message: `devboxes no longer accepts the Runner key saved in ${tokenFile}. The Runner was removed, or the account that added it lost its access. Register this computer again under Settings > Runners, run devboxes runner listen in a terminal and paste the new key. Then choose the new Runner in its Projects.`,
+        },
+      },
+    });
+    expect(await kept()).toBe("devboxes_runner_removed");
+  });
+
+  it("has devboxes runner listen --json ask nothing in a terminal, with no key saved or with one that devboxes refuses", async () => {
+    refusedKeys.add("devboxes_runner_removed");
+    const { env } = await runnerEnvironment();
+    const refused = await savedKey("devboxes_runner_removed");
+    const ends = async (environment: Record<string, string>) => {
+      const cli = await inTerminal(
+        ["--json", "--api", api.url.origin, "runner", "listen"],
+        environment,
+      );
+      const exitCode = await Promise.race([cli.exited, Bun.sleep(10_000)]);
+      cli.kill();
+      return { exitCode, code: cli.screen().match(/RUNNER_[A-Z_]+/)?.[0] };
+    };
+
+    expect({ none: await ends(env), refused: await ends(refused.env) }).toEqual({
+      none: { exitCode: 1, code: "RUNNER_NOT_ADDED" },
+      refused: { exitCode: 1, code: "RUNNER_KEY_REFUSED" },
+    });
+  }, 40_000);
+
   it("says that the person belongs to no Organization yet, and which commands create one or list the invitations sent to them", async () => {
     const held = organizations.splice(0);
     try {
@@ -2241,6 +2548,7 @@ describe("devboxes runner add", () => {
     expect(added.exitCode).toBe(0);
     expect(JSON.parse(added.stdout)).toEqual({
       runner: { id: "runner-1", name: "Build server" },
+      projects: shops,
       tokenFile,
     });
     expect(again.exitCode).toBe(1);
@@ -2248,7 +2556,7 @@ describe("devboxes runner add", () => {
     expect(registrations).toEqual([{ organizationId: organizations[0]?.id, name: "Build server" }]);
   });
 
-  it("names a Runner added outside a terminal without --name after the computer", async () => {
+  it("names a Runner added outside a terminal without --name after the computer, and answers the Projects that will run on it", async () => {
     registrations.length = 0;
     const { env } = await runnerEnvironment();
 
@@ -2257,9 +2565,10 @@ describe("devboxes runner add", () => {
       env,
     );
 
-    expect([added.exitCode, registrations]).toEqual([
+    expect([added.exitCode, registrations, JSON.parse(added.stdout).projects]).toEqual([
       0,
       [{ organizationId: organizations[0]?.id, name: hostname() }],
+      shops,
     ]);
   });
 
@@ -2406,6 +2715,7 @@ describe("devboxes runner listen", () => {
     env: Record<string, string | undefined> = {},
     flags: string[] = [],
     refuseEvents?: () => Response,
+    identity: { name?: string; organization?: string } = {},
   ) => {
     await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -2416,7 +2726,7 @@ describe("devboxes runner listen", () => {
       fetch: async (request) => {
         const url = new URL(request.url);
         if (url.pathname === "/api/internal/execution/runners/identify")
-          return Response.json({ id: fixtureRunnerId });
+          return Response.json({ id: fixtureRunnerId, ...identity });
         if (url.pathname === "/api/internal/execution/runners/events") {
           if (refuseEvents) return refuseEvents();
           let opened: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -2545,6 +2855,32 @@ describe("devboxes runner listen", () => {
       await Promise.all([serverErrorApi.server.stop(true), lateNotFoundApi.server.stop(true)]);
     }
   }, 30_000);
+
+  it.each([
+    [
+      { name: "Office computer", organization: "Kontor" },
+      "Runner Office computer is online for Kontor.\n",
+    ],
+    [{}, "This Runner is online.\n"],
+  ])(
+    "says which Runner is online and for whom, as far as devboxes tells it: %j",
+    async (identity, said) => {
+      using api = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) =>
+          Response.json(
+            new URL(request.url).pathname.endsWith("/assignments")
+              ? { tasks: [] }
+              : { task: null, executor: null },
+          ),
+      });
+      await using runner = await spawnListener(api.url.origin, {}, [], undefined, identity);
+      await until(() => runner.output.stdout !== "" || runner.listener.exitCode !== null);
+
+      expect(runner.output.stdout).toBe(said);
+    },
+  );
 
   it("says it's online once devboxes answers, and again only after an outage", async () => {
     let answered = 0;
@@ -2741,31 +3077,47 @@ describe("devboxes runner listen", () => {
     }).toEqual({ exitCode: null, said: 1 });
   }, 60_000);
 
-  it("names the API's address in each line about an API it can't reach", async () => {
-    await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
-    const listener = Bun.spawn(
-      [process.execPath, cliEntrypoint, ...(await listenTo(unusedOrigin))],
-      {
-        cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, ...fixtureDocker },
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "pipe",
-      },
-    );
-    let said = "";
-    for await (const chunk of listener.stderr.pipeThrough(new TextDecoderStream())) {
-      said += chunk;
-      if (said.split("\n").length > 2) listener.kill();
-    }
+  it.each([
+    ["key file it was given", false],
+    ["key it saved", true],
+  ])(
+    "keeps trying with the %s while it can't reach the API, and names the address in each line about it",
+    async (_key, saved) => {
+      const config = await mkdtemp(join(fixtureDirectory, "away-"));
+      const savedKeyFile = join(config, "devboxes", "runner", "token");
+      await mkdir(dirname(savedKeyFile), { recursive: true, mode: 0o700 });
+      await writeFile(saved ? savedKeyFile : runnerTokenFile, "devboxes_runner_fixture\n", {
+        mode: 0o600,
+      });
+      const listener = Bun.spawn(
+        [
+          process.execPath,
+          cliEntrypoint,
+          ...(saved ? ["--api", unusedOrigin, "runner", "listen"] : await listenTo(unusedOrigin)),
+        ],
+        {
+          cwd: join(import.meta.dir, ".."),
+          env: { ...process.env, ...fixtureDocker, XDG_CONFIG_HOME: config },
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "pipe",
+        },
+      );
+      let said = "";
+      for await (const chunk of listener.stderr.pipeThrough(new TextDecoderStream())) {
+        said += chunk;
+        if (said.split("\n").length > 2) listener.kill();
+      }
 
-    expect(said.trim().split("\n").slice(0, 2).sort()).toEqual(
-      [
-        "^Looking for work again in \\d+s: COMMAND_FAILED: ECONNREFUSED: ",
-        "^devboxes lost the API's wake stream, and reads it again: ECONNREFUSED: ",
-      ].map((line) => expect.stringMatching(new RegExp(`${line}.+ \\(${unusedOrigin}\\)$`))),
-    );
-  }, 30_000);
+      expect(said.trim().split("\n").slice(0, 2).sort()).toEqual(
+        [
+          "^Looking for work again in \\d+s: COMMAND_FAILED: ECONNREFUSED: ",
+          "^devboxes lost the API's wake stream, and reads it again: ECONNREFUSED: ",
+        ].map((line) => expect.stringMatching(new RegExp(`${line}.+ \\(${unusedOrigin}\\)$`))),
+      );
+    },
+    30_000,
+  );
 
   it("asks again with backoff at an answer it can't read, says so once with the install link, and recovers once the answer reads", async () => {
     let claims = 0;
@@ -4324,7 +4676,11 @@ describe("devboxes after a refusal for an old sign-in", () => {
         });
       if (authorization === "Bearer fresh-session" && pathname === "/api/commands/runners/add")
         return Response.json(
-          { runner: { id: "runner-1", name: "build-server" }, token: "devboxes_runner_added" },
+          {
+            runner: { id: "runner-1", name: "build-server" },
+            token: "devboxes_runner_added",
+            projects: [],
+          },
           { status: 201 },
         );
       return authorization === "Bearer fresh-session"

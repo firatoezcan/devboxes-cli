@@ -10,6 +10,8 @@ export const containerCaBundle = "/etc/ssl/certs/ca-certificates.crt";
 export const containerJavaTrustStore = "/etc/ssl/certs/java/cacerts";
 export const containerDaemonPrivateDir = "/run/devboxes/daemon";
 export const claudeCodeInstallExitCode = 78;
+export const runnerCliOutdated =
+  "This executor needs the devboxes CLI 0.20.0 or later on the Runner. Update the devboxes CLI that runs `devboxes runner listen`.";
 export const containerWorkspace = "/workspace";
 export const containerClaudeCodeDir = "/run/devboxes/claude-code";
 export const containerClaudeCodePath = `${containerClaudeCodeDir}/claude`;

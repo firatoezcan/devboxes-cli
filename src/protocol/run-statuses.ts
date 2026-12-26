@@ -27,7 +27,7 @@ export const reviewStatuses = [
 export type ReviewStatus = (typeof reviewStatuses)[number];
 
 export const reviewStepRoleLabels = {
-  review: "Check of the work",
+  review: "Check by devboxes",
   work_turn: "Work on the pull request",
 } as const;
 
@@ -41,7 +41,20 @@ export const isHandedOffStep = (
 export const reviewReasonText = (handoffReason: string | null) =>
   handoffReason?.replace(/^[A-Z][A-Z_]*: /, "") ?? null;
 
-export const checksUnreadableCode = "CHECKS_UNREADABLE";
+export const leftToPerson = (
+  review:
+    | { readonly status: ReviewStatus; readonly handoffReason: string | null }
+    | null
+    | undefined,
+) =>
+  review?.status === "ready" && !/^(REVIEW|CHECKS)_PASSED: /.test(review.handoffReason ?? "")
+    ? reviewReasonText(review.handoffReason)
+    : null;
+
+export const checksUnreadableText =
+  "devboxes can't read this pull request's checks with this access token, so it won't merge it. Look at them on GitHub and merge there.";
+
+export const workUnchangedCode = "WORK_UNCHANGED";
 
 export const runReviewLine = (
   review:
@@ -61,6 +74,7 @@ export const runReviewLine = (
   if (!review) return null;
   const why = reviewReasonText(review.handoffReason);
   const paused = review.steps.at(-1)?.status === "paused";
+  const checked = review.reviews ? "devboxes checked the work" : null;
   const then = review.merges ? ", then devboxes merges it" : "";
   switch (review.status) {
     case "starting": {
@@ -72,25 +86,29 @@ export const runReviewLine = (
     case "not_started":
       return why && `devboxes didn't check the work: ${why}`;
     case "reviewing":
-      return paused ? "Check of the work paused" : `Checking the work${then}`;
+      return paused ? `${reviewStepRoleLabels.review} paused` : `Checking the work${then}`;
     case "working":
-      return paused ? "Work on the pull request paused" : `Working on the pull request${then}`;
+      return paused
+        ? `${reviewStepRoleLabels.work_turn} paused`
+        : `Working on the pull request${then}`;
     case "person_working":
       return `Waiting for the continued work to finish${then}`;
     case "waiting_for_checks":
       return `Waiting for the pull request's checks${then}`;
     case "ready":
-      return review.handoffReason?.startsWith(`${checksUnreadableCode}: `) ? why : "Checks passed";
+      return leftToPerson(review) ?? checked;
     case "held":
-      return why ?? "Checks passed. devboxes won't merge the pull request.";
+      return why ?? "devboxes won't merge the pull request.";
     case "stuck":
-      return why ?? "devboxes stopped and needs a person.";
+      return review.handoffReason?.startsWith(`${workUnchangedCode}: `)
+        ? "devboxes left the code as it is."
+        : (why ?? "devboxes stopped and needs a person.");
     case "merged":
       return "Merged";
     case "closed":
       return "Pull request closed";
     case "passed":
-      return why ?? "Checks passed";
+      return checked;
     case "handed_off":
       return why ?? "devboxes stopped and needs a person.";
   }
@@ -107,10 +125,10 @@ export const unpassedChecks = ({
   notRun: failingChecks.filter((name) => checksNotRun.includes(name)),
 });
 
-export const byCreatedAt = (
-  left: { readonly createdAt: string },
-  right: { readonly createdAt: string },
-) => Date.parse(left.createdAt) - Date.parse(right.createdAt);
+type Created = { readonly createdAt: string | Date };
+
+export const byCreatedAt = (left: Created, right: Created) =>
+  new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
 
 type ReviewStepOf<Run> = Run extends {
   readonly review?: { readonly steps: readonly (infer Step)[] } | null;
@@ -119,9 +137,8 @@ type ReviewStepOf<Run> = Run extends {
   : never;
 
 export const latestExecutionOf = <
-  Run extends {
-    readonly createdAt: string;
-    readonly review?: { readonly steps: readonly { readonly createdAt: string }[] } | null;
+  Run extends Created & {
+    readonly review?: { readonly steps: readonly Created[] } | null;
   },
 >(
   runs: readonly Run[] | undefined,

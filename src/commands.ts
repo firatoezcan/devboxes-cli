@@ -6,6 +6,7 @@ import {
   commandDocumentSchema,
 } from "./protocol/command-catalog";
 import { JsonValueSchema, type JsonValue } from "./protocol/json";
+import { dayAndNamedTime } from "./protocol/named-time";
 import { redactedSecret, secretRedactingReviver } from "./security/secret-redaction";
 import { describeErrors } from "./values/validation-errors";
 import { defaultTextMapGetter, ROOT_CONTEXT, trace } from "@opentelemetry/api";
@@ -139,9 +140,22 @@ const pausedAccounts = Type.Object({
 });
 
 const heldRunner = Type.Object({ heldUntil: Type.String({ format: "date-time" }) });
+const planWindow = Type.Union([
+  Type.Object({ renewsAt: Type.String({ format: "date-time" }) }),
+  Type.Object({ endsAt: Type.String({ format: "date-time" }) }),
+]);
 
 export const localTime = (at: string) =>
   new Date(at).toLocaleTimeString("en-GB", { timeStyle: "short" });
+
+const onThisComputersClock = (message: string, details: JsonValue | undefined) => {
+  if (Value.Check(heldRunner, details))
+    return message.replace(details.heldUntil, localTime(details.heldUntil));
+  if (!Value.Check(planWindow, details)) return message;
+  const at = new Date("renewsAt" in details ? details.renewsAt : details.endsAt);
+  const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  return message.replace(dayAndNamedTime(at, null), dayAndNamedTime(at, timeZone));
+};
 
 export class CommandError extends Error {
   constructor(
@@ -192,9 +206,7 @@ export class CommandError extends Error {
       ...(this.retryable ? ["retryable"] : []),
     ];
     const { details } = this.options;
-    const message = Value.Check(heldRunner, details)
-      ? this.message.replace(details.heldUntil, localTime(details.heldUntil))
-      : this.message;
+    const message = onThisComputersClock(this.message, details);
     const lines = [
       `${this.code}${qualifiers.length ? ` (${qualifiers.join(", ")})` : ""}: ${message}`,
     ];

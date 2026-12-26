@@ -1,4 +1,5 @@
-import { autocomplete, password, text } from "@clack/prompts";
+import { autocomplete, isCancel, password, text } from "@clack/prompts";
+import { minimumContextTokens } from "./protocol/chat/policy";
 import type { JsonValue } from "./protocol/json";
 import { Option, type Command } from "commander";
 import Type from "typebox";
@@ -7,6 +8,7 @@ import Value from "typebox/value";
 import {
   advertisedCommand,
   asksInTerminal,
+  type CommandConnection,
   commandInputSchema,
   CommandError,
   commandList,
@@ -58,6 +60,19 @@ const replacedAccountSchema = Type.Object({
   authType: Type.String(),
   host: Type.Union([Type.String(), Type.Null()]),
 });
+const chatPolicySchema = Type.Object({ candidates: Type.Array(Type.Unknown()) });
+const savedPolicySchema = Type.Object({
+  pausedAccounts: Type.Array(Type.Object({ label: Type.String(), pausedUntil: Type.String() })),
+});
+const modelsSchema = Type.Array(
+  Type.Object({
+    accountId: Type.String(),
+    modelId: Type.String(),
+    name: Type.String(),
+    contextTokens: Type.Number(),
+    newWork: Type.Optional(Type.Object({ state: Type.String() })),
+  }),
+);
 const connectCompleteSchema = Type.Union([
   Type.Object({ status: Type.Literal("pending"), intervalSeconds: Type.Number() }),
   Type.Object({ status: Type.Literal("failed") }),
@@ -67,6 +82,72 @@ const connectCompleteSchema = Type.Union([
     label: Type.String(),
   }),
 ]);
+
+const settleModel = async (account: {
+  connection: CommandConnection;
+  organizationId: string;
+  accountId: string;
+  interactive: boolean;
+}) => {
+  const { connection, organizationId, accountId, interactive } = account;
+  const settings = new URL("/settings/chat", connection.origin);
+  settings.searchParams.set("organization", organizationId);
+  const select = `Select one at ${settings.href} or with devboxes invoke chat.configure-policy.`;
+  const call = async (command: string, fields: Record<string, JsonValue> = {}) =>
+    (await invokeCommand(connection, { command, input: { organizationId, ...fields } })).data;
+  const accountModels = async () =>
+    parseResponse(
+      modelsSchema,
+      await call("model-accounts.models"),
+      "model-accounts.models",
+    ).filter((model) => model.accountId === accountId);
+
+  const policy = await call("chat.policy")
+    .then((data) => parseResponse(chatPolicySchema, data, "chat.policy"))
+    .catch((error) => CommandError.from(error));
+  if (policy instanceof CommandError)
+    return `devboxes couldn't check whether a model is selected: ${policy.message} See ${settings.href}.`;
+  if (policy.candidates.length > 0) return undefined;
+  const noModel = `No model is selected yet. ${select}`;
+  const models = interactive ? await accountModels().catch(() => []) : [];
+  if (models.length === 0) return noModel;
+  const model = await autocomplete<(typeof models)[number] | null>({
+    message: "Which model should work and Chat run on?",
+    options: [
+      { value: null, label: "Choose later" },
+      ...models.map((offered) => ({
+        value: offered,
+        label: offered.name,
+        hint: offered.contextTokens < minimumContextTokens.coding ? "Chat only" : undefined,
+      })),
+    ],
+    validate: (choice) => (choice === undefined ? "Choose a model." : undefined),
+    output: process.stderr,
+  });
+  if (isCancel(model) || model === null) return noModel;
+  const { modelId, name } = model;
+  const saved = await call("chat.configure-policy", { candidates: [{ accountId, modelId }] })
+    .then((data) => parseResponse(savedPolicySchema, data, "chat.configure-policy"))
+    .catch((error) => CommandError.from(error));
+  if (saved instanceof CommandError) return `${saved.message} ${select}`;
+  const [paused] = saved.pausedAccounts;
+  if (paused) {
+    const reset = new Date(paused.pausedUntil).toLocaleString("en-GB", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    return `${name} is selected. ${paused.label} has used up its limit until ${reset}, so nothing runs on it before then.`;
+  }
+  const selected = (await accountModels().catch(() => [])).find((one) => one.modelId === modelId);
+  switch (selected?.newWork?.state) {
+    case "runs":
+      return `Work and Chat run on ${name}.`;
+    case "chat-only":
+      return `Chat runs on ${name}. No model is selected for work yet. ${select}`;
+    default:
+      return `${name} is selected.`;
+  }
+};
 
 export const addAccountCommands = (program: Command, logIn: LogIn) => {
   const commands = program
@@ -463,6 +544,8 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
         ? `${JSON.stringify({ status: "completed", accountId })}\n`
         : `Connected ${connectedLabel} as model account ${accountId}.\n`,
     );
+    const model = await settleModel({ connection, organizationId, accountId, interactive });
+    if (model) process.stderr.write(`${model}\n`);
   });
 
   const mcp = program

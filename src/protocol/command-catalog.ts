@@ -54,6 +54,18 @@ const sharedFields = {
 
 const contractFields = {
   does: Type.String({ pattern: "^[a-z][^\\n]*[^.\\n]$" }),
+  row: Type.Optional(
+    Type.Object(
+      {
+        doing: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
+        done: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
+        unnamed: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
+        name: Type.String({ minLength: 1 }),
+        in: Type.Optional(Type.String({ minLength: 1 })),
+      },
+      { additionalProperties: false },
+    ),
+  ),
   roles: Type.Immutable(Type.Array(Type.Enum(organizationRoles), { uniqueItems: true })),
   lifecycle: Type.Optional(Type.Literal("any")),
   crossProject: Type.Optional(Type.Literal("referable")),
@@ -320,7 +332,7 @@ export const servedDocument = (
     };
     const contract = operation["x-devboxes"];
     if (!Value.Check(commandContractSchema, contract)) return referred;
-    const { does: _does, ...servedContract } = contract;
+    const { does: _does, row: _row, ...servedContract } = contract;
     return { ...referred, "x-devboxes": servedContract };
   };
   const paths = Object.fromEntries(
