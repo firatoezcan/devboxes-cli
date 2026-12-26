@@ -210,6 +210,10 @@ container has no such launcher, and its agent no such tool, because its executor
 holds the Organization's real model credential
 (DEC-agent-changes-system-with-a-reason).
 
+Bootstrap also puts a `docker` script on the agent's PATH in a managed actor
+(`apps/elysia-opencode/src/executor/docker-build.ts`). Its `docker build` runs
+buildah as root in a user namespace of its own (DEC-docker-build-with-buildah).
+
 Admission records a Run's secret bindings, each host-bound secret's key, hosts
 and `swapIn` without its value, in the Run's snapshot. The worker's policy, the
 payload and the proxy's routes read that record, and the payload and
