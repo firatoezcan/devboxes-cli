@@ -46,20 +46,28 @@ const listenOrigin = async (options: { api?: string; config?: string }) =>
     ? apiOrigin(options.api)
     : apiOrigin((await loadAccountContext(options)).config.apiBaseUrl);
 
-const saveRegisteredKey = async (origin: string, tokenFile: string) => {
-  const pasted = asksInTerminal(false)
-    ? await answered(password({ message: "Paste the Runner key", output: process.stderr }))
-    : await new Response(Bun.stdin.stream()).text();
+const savedKeyRefused = async (origin: string, tokenFile: string) =>
+  !(await Bun.file(tokenFile)
+    .text()
+    .then((key) => keyWorks(origin, key.trim()))
+    .catch(() => true));
+
+const saveRegisteredKey = async (origin: string, tokenFile: string, question: string | null) => {
+  const pasted = question
+    ? await answered(password({ message: question, output: process.stderr }))
+    : process.stdin.isTTY
+      ? ""
+      : await new Response(Bun.stdin.stream()).text();
   const token = pasted.trim();
-  if (token === "")
+  if (token === "" && !question)
     throw new CommandError(
       "RUNNER_NOT_ADDED",
       "This computer isn't a Runner yet. Register one in the dashboard and pipe its key to devboxes runner listen, or run devboxes runner add.",
     );
-  if (!(await keyWorks(origin, token)))
+  if (token === "" || !(await keyWorks(origin, token)))
     throw new CommandError(
       "RUNNER_KEY_REFUSED",
-      "devboxes doesn't accept this Runner key. Register the Runner again in the dashboard and paste its new key.",
+      "devboxes doesn't accept this Runner key. Run devboxes runner listen again and paste the whole key. If you no longer have it, register the computer again under Settings > Runners.",
     );
   await writeSecretFile({ path: tokenFile, contents: `${token}\n`, tmpPrefix: "token." });
 };
@@ -119,7 +127,7 @@ export const addRunnerCommands = (program: Command, logIn: LogIn) => {
   const command = runner
     .command("listen")
     .description(
-      "Start this computer working as a Runner. It runs in the foreground until you stop it. Each piece of work the Runner claims runs in its own Docker container, and listen keeps telling devboxes how each one is doing: running, finished with its result, or gone.\n\nOnce a container's work has ended, listen deletes the container and its folder. Stopping listen doesn't stop the work: the containers keep running, and listen picks them up again the next time it starts.\n\nContainers send their callbacks to the relay, a local endpoint that listen runs. The relay forwards them to devboxes signed with the Runner's key, so the key never enters a container. For the same reason, listen won't start if the key file or the state files belong to another user, or if anyone else can read or write them.\n\nRegister the computer with devboxes runner add, or in the dashboard and paste the key when listen asks for it.",
+      "Start this computer working as a Runner. It runs in the foreground until you stop it. Each piece of work the Runner claims runs in its own Docker container, and listen keeps telling devboxes how each one is doing: running, finished with its result, or gone.\n\nOnce a container's work has ended, listen deletes the container and its folder. Stopping listen doesn't stop the work: the containers keep running, and listen picks them up again the next time it starts.\n\nContainers send their callbacks to the relay, a local endpoint that listen runs. The relay forwards them to devboxes signed with the Runner's key, so the key never enters a container. For the same reason, listen won't start if the key file or the state files belong to another user, or if anyone else can read or write them.\n\nRegister the computer with devboxes runner add, or in the dashboard and paste the key when listen asks for it. In a terminal, listen also asks once devboxes no longer accepts the saved key.",
     )
     .option(
       "--token-file <path>",
@@ -144,14 +152,31 @@ export const addRunnerCommands = (program: Command, logIn: LogIn) => {
     const options = command.optsWithGlobals<{
       api?: string;
       config?: string;
+      json?: boolean;
       tokenFile?: string;
       stateDirectory: string;
       cpus?: number;
       memory?: number;
     }>();
     const tokenFile = options.tokenFile ?? savedTokenFile();
-    if (options.tokenFile === undefined && !(await Bun.file(tokenFile).exists()))
-      await saveRegisteredKey(await listenOrigin(options), tokenFile);
+    if (options.tokenFile === undefined) {
+      const origin = await listenOrigin(options);
+      const asks = asksInTerminal(options.json);
+      if (!(await Bun.file(tokenFile).exists()))
+        await saveRegisteredKey(origin, tokenFile, asks ? "Paste the Runner key" : null);
+      else if (await savedKeyRefused(origin, tokenFile)) {
+        if (!asks)
+          throw new CommandError(
+            "RUNNER_KEY_REFUSED",
+            `devboxes no longer accepts the Runner key saved in ${tokenFile}. The Runner was removed, or the account that added it lost its access. Register this computer again under Settings > Runners, run devboxes runner listen in a terminal and paste the new key. Then choose the new Runner in its Projects.`,
+          );
+        await saveRegisteredKey(
+          origin,
+          tokenFile,
+          "devboxes no longer accepts the saved key. Paste the new one:",
+        );
+      }
+    }
     await runRunner(process.argv.slice(2), { ...options, tokenFile });
   });
 

@@ -256,8 +256,9 @@ export const listen = async (options: {
     wake();
   };
   let prefetched: string | null = null;
-  let identified: string | null = null;
-  const runnerId = async () => (identified ??= (await api("identify", {})).id);
+  let identified: Static<typeof runnerAnswers.identify> | null = null;
+  const identity = async () => (identified ??= await api("identify", {}));
+  const runnerId = async () => (await identity()).id;
   const relayToken = (taskId: string) =>
     new SignJWT().setProtectedHeader({ alg: "HS256" }).setSubject(taskId).sign(relayKey);
   const startCreated = async (
@@ -569,7 +570,14 @@ export const listen = async (options: {
       last = stopping;
       const failure = await look();
       if (stopping) continue;
-      if (!failure && !online) console.info("This Runner is online.");
+      if (!failure && !online) {
+        const { name, organization } = await identity();
+        console.info(
+          name && organization
+            ? `Runner ${name} is online for ${organization}.`
+            : "This Runner is online.",
+        );
+      }
       online = !failure;
       failures = failure ? failures + 1 : starting.size > 0 ? failures : 0;
       const logged = unreadable;

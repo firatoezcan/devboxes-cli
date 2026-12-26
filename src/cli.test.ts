@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { JsonValue } from "@devboxes/protocol/json";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -2423,6 +2423,81 @@ describe("devboxes runner add", () => {
     expect(await Bun.file(tokenFile).exists()).toBe(false);
   });
 
+  const savedKey = async (key: string) => {
+    const { tokenFile, env } = await runnerEnvironment();
+    await mkdir(dirname(tokenFile), { recursive: true, mode: 0o700 });
+    await writeFile(tokenFile, `${key}\n`, { mode: 0o600 });
+    return { env, kept: async () => (await Bun.file(tokenFile).text()).trim(), tokenFile };
+  };
+
+  it("has devboxes runner listen ask for a new key in a terminal once devboxes refuses the saved one, and replace it only with a key that devboxes accepts", async () => {
+    refusedKeys.add("devboxes_runner_removed").add("devboxes_runner_mistyped");
+    const { env, kept } = await savedKey("devboxes_runner_removed");
+    const listenAgain = () => inTerminal(["--api", api.url.origin, "runner", "listen"], env);
+    const asks = "devboxes no longer accepts the saved key. Paste the new one:";
+
+    const refused = [];
+    for (const typed of ["devboxes_runner_mistyped", ""]) {
+      const answered = await listenAgain();
+      await answered.answer(asks, `${typed}\r`);
+      refused.push({
+        exitCode: await answered.exited,
+        pastesTheWholeKeyNext: answered
+          .screen()
+          .replace(/\s+/g, " ")
+          .includes("Run devboxes runner listen again and paste the whole key."),
+        kept: await kept(),
+      });
+    }
+    const pasted = await listenAgain();
+    await pasted.answer(asks, "devboxes_runner_registered_again\r");
+    while ((await kept()) === "devboxes_runner_removed") await Bun.sleep(50);
+    pasted.kill();
+
+    const keeps = { exitCode: 1, pastesTheWholeKeyNext: true, kept: "devboxes_runner_removed" };
+    expect({ refused, kept: await kept() }).toEqual({
+      refused: [keeps, keeps],
+      kept: "devboxes_runner_registered_again",
+    });
+  });
+
+  it("ends devboxes runner listen without a terminal once devboxes refuses the saved key, saying why and where a new one comes from, and keeps the file", async () => {
+    refusedKeys.add("devboxes_runner_removed");
+    const { env, kept, tokenFile } = await savedKey("devboxes_runner_removed");
+    const result = await runCli(["--json", "--api", api.url.origin, "runner", "listen"], env);
+
+    expect({ exitCode: result.exitCode, said: JSON.parse(result.stderr) }).toMatchObject({
+      exitCode: 1,
+      said: {
+        error: {
+          code: "RUNNER_KEY_REFUSED",
+          message: `devboxes no longer accepts the Runner key saved in ${tokenFile}. The Runner was removed, or the account that added it lost its access. Register this computer again under Settings > Runners, run devboxes runner listen in a terminal and paste the new key. Then choose the new Runner in its Projects.`,
+        },
+      },
+    });
+    expect(await kept()).toBe("devboxes_runner_removed");
+  });
+
+  it("has devboxes runner listen --json ask nothing in a terminal, with no key saved or with one that devboxes refuses", async () => {
+    refusedKeys.add("devboxes_runner_removed");
+    const { env } = await runnerEnvironment();
+    const refused = await savedKey("devboxes_runner_removed");
+    const ends = async (environment: Record<string, string>) => {
+      const cli = await inTerminal(
+        ["--json", "--api", api.url.origin, "runner", "listen"],
+        environment,
+      );
+      const exitCode = await Promise.race([cli.exited, Bun.sleep(10_000)]);
+      cli.kill();
+      return { exitCode, code: cli.screen().match(/RUNNER_[A-Z_]+/)?.[0] };
+    };
+
+    expect({ none: await ends(env), refused: await ends(refused.env) }).toEqual({
+      none: { exitCode: 1, code: "RUNNER_NOT_ADDED" },
+      refused: { exitCode: 1, code: "RUNNER_KEY_REFUSED" },
+    });
+  }, 40_000);
+
   it("says that the person belongs to no Organization yet, and which commands create one or list the invitations sent to them", async () => {
     const held = organizations.splice(0);
     try {
@@ -2640,6 +2715,7 @@ describe("devboxes runner listen", () => {
     env: Record<string, string | undefined> = {},
     flags: string[] = [],
     refuseEvents?: () => Response,
+    identity: { name?: string; organization?: string } = {},
   ) => {
     await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -2650,7 +2726,7 @@ describe("devboxes runner listen", () => {
       fetch: async (request) => {
         const url = new URL(request.url);
         if (url.pathname === "/api/internal/execution/runners/identify")
-          return Response.json({ id: fixtureRunnerId });
+          return Response.json({ id: fixtureRunnerId, ...identity });
         if (url.pathname === "/api/internal/execution/runners/events") {
           if (refuseEvents) return refuseEvents();
           let opened: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -2779,6 +2855,32 @@ describe("devboxes runner listen", () => {
       await Promise.all([serverErrorApi.server.stop(true), lateNotFoundApi.server.stop(true)]);
     }
   }, 30_000);
+
+  it.each([
+    [
+      { name: "Office computer", organization: "Kontor" },
+      "Runner Office computer is online for Kontor.\n",
+    ],
+    [{}, "This Runner is online.\n"],
+  ])(
+    "says which Runner is online and for whom, as far as devboxes tells it: %j",
+    async (identity, said) => {
+      using api = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) =>
+          Response.json(
+            new URL(request.url).pathname.endsWith("/assignments")
+              ? { tasks: [] }
+              : { task: null, executor: null },
+          ),
+      });
+      await using runner = await spawnListener(api.url.origin, {}, [], undefined, identity);
+      await until(() => runner.output.stdout !== "" || runner.listener.exitCode !== null);
+
+      expect(runner.output.stdout).toBe(said);
+    },
+  );
 
   it("says it's online once devboxes answers, and again only after an outage", async () => {
     let answered = 0;
@@ -2975,31 +3077,47 @@ describe("devboxes runner listen", () => {
     }).toEqual({ exitCode: null, said: 1 });
   }, 60_000);
 
-  it("names the API's address in each line about an API it can't reach", async () => {
-    await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
-    const listener = Bun.spawn(
-      [process.execPath, cliEntrypoint, ...(await listenTo(unusedOrigin))],
-      {
-        cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, ...fixtureDocker },
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "pipe",
-      },
-    );
-    let said = "";
-    for await (const chunk of listener.stderr.pipeThrough(new TextDecoderStream())) {
-      said += chunk;
-      if (said.split("\n").length > 2) listener.kill();
-    }
+  it.each([
+    ["key file it was given", false],
+    ["key it saved", true],
+  ])(
+    "keeps trying with the %s while it can't reach the API, and names the address in each line about it",
+    async (_key, saved) => {
+      const config = await mkdtemp(join(fixtureDirectory, "away-"));
+      const savedKeyFile = join(config, "devboxes", "runner", "token");
+      await mkdir(dirname(savedKeyFile), { recursive: true, mode: 0o700 });
+      await writeFile(saved ? savedKeyFile : runnerTokenFile, "devboxes_runner_fixture\n", {
+        mode: 0o600,
+      });
+      const listener = Bun.spawn(
+        [
+          process.execPath,
+          cliEntrypoint,
+          ...(saved ? ["--api", unusedOrigin, "runner", "listen"] : await listenTo(unusedOrigin)),
+        ],
+        {
+          cwd: join(import.meta.dir, ".."),
+          env: { ...process.env, ...fixtureDocker, XDG_CONFIG_HOME: config },
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "pipe",
+        },
+      );
+      let said = "";
+      for await (const chunk of listener.stderr.pipeThrough(new TextDecoderStream())) {
+        said += chunk;
+        if (said.split("\n").length > 2) listener.kill();
+      }
 
-    expect(said.trim().split("\n").slice(0, 2).sort()).toEqual(
-      [
-        "^Looking for work again in \\d+s: COMMAND_FAILED: ECONNREFUSED: ",
-        "^devboxes lost the API's wake stream, and reads it again: ECONNREFUSED: ",
-      ].map((line) => expect.stringMatching(new RegExp(`${line}.+ \\(${unusedOrigin}\\)$`))),
-    );
-  }, 30_000);
+      expect(said.trim().split("\n").slice(0, 2).sort()).toEqual(
+        [
+          "^Looking for work again in \\d+s: COMMAND_FAILED: ECONNREFUSED: ",
+          "^devboxes lost the API's wake stream, and reads it again: ECONNREFUSED: ",
+        ].map((line) => expect.stringMatching(new RegExp(`${line}.+ \\(${unusedOrigin}\\)$`))),
+      );
+    },
+    30_000,
+  );
 
   it("asks again with backoff at an answer it can't read, says so once with the install link, and recovers once the answer reads", async () => {
     let claims = 0;

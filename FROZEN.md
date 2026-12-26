@@ -76,9 +76,11 @@ boundaries, not compatibility guarantees for retired protocols.
   `RUNNER_LISTENING_ELSEWHERE` until the holder's heartbeat lapses, and
   `/release`, which `listen` calls when a signal stops it, lets go of the
   Runner while no Task's container runs on its machine. `/identify` answers
-  which Runner a credential belongs to, for `devboxes runner add` and for
-  `devboxes runner listen` checking a key pasted from the dashboard, and holds
-  nothing. A start that fails before the Task's container runs, the Runner reports
+  which Runner a credential belongs to, with the Runner's name and its
+  Organization's, and holds nothing. `devboxes runner add` asks it about the
+  saved key. `devboxes runner listen` asks it about the saved key at each start
+  and about a key pasted from the dashboard, and says both names once it's
+  online. A start that fails before the Task's container runs, the Runner reports
   to `/reconcile` as `start-failed` with its reason, and names the container when
   Docker created one and then refused to start it. The Runner removes that container once the API
   has taken the report. The API then holds the
