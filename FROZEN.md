@@ -23,7 +23,7 @@ boundaries, not compatibility guarantees for retired protocols.
   environment and the executor drain time. The public CLI source carries it.
   `packages/protocol/src/managed-task-runtime.ts` defines the managed Task's
   actor beside it: where the egress proxy's CA lands, the port of each
-  database engine, and where the API image's volume and its executor sit.
+  database engine, and where the `devboxes-task-files` volume and its executor sit.
   `packages/protocol/src/runner-heartbeat.ts` defines the Runner heartbeat
   expiry that the API and the executor share.
 - `packages/protocol/src/task-environment.ts` defines the environment
@@ -136,7 +136,7 @@ boundaries, not compatibility guarantees for retired protocols.
   HTTPS and verifies its SHA-256 digest before the Runner mounts it, and
   verifies Claude Code's npm tarball and the binary in it against the SHA-512
   values that `apps/firops-api/src/execution/claude-code-artifact.ts` pins. A
-  managed Task runs the compiled executor from the API image,
+  managed Task runs the compiled executor from the `devboxes-task-files` image,
   which its actor mounts as a volume, instead of downloading it over HTTPS.
 - `apps/elysia-opencode/src/executor/launcher.ts` owns the launchers that run
   the agent's processes and file operations, and a Claude subscription Run's
@@ -292,7 +292,7 @@ read, signal or trace:
   hashes the volume's binary against the pin and fills the volume again from
   the verified npm tarball when they differ, without the Task image's content
   at the mount point. A managed Task's executor, as root before the
-  privilege drop, copies the binary from the API image its actor mounts, the
+  privilege drop, copies the binary from the image its actor mounts, the
   only source it reads, over anything at that path, and gives it to 1002:1002
   with mode 0500.
 - Before the privilege drop, and only when `/run/devboxes/claude-code` is a
