@@ -1,6 +1,6 @@
 import { autocomplete, isCancel, password, text } from "@clack/prompts";
-import { minimumContextTokens } from "@devboxes/protocol/chat/policy";
-import type { JsonValue } from "@devboxes/protocol/json";
+import { minimumContextTokens } from "./protocol/chat/policy";
+import type { JsonValue } from "./protocol/json";
 import { Option, type Command } from "commander";
 import Type from "typebox";
 import Value from "typebox/value";
