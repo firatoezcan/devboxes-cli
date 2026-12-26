@@ -1439,6 +1439,11 @@ describe("devboxes connect", () => {
   let startedLabel: string | undefined;
   const completions: unknown[] = [];
   const accountWrites: { operation: string; body: unknown }[] = [];
+  const chosen = [{ accountId: "account-0", modelId: "earlier-model" }];
+  let candidates: object[] = chosen;
+  let refused: { path: string; status: number; code: string; message: string } | undefined;
+  const selections: string[] = [];
+  let pausedAccounts: { accountId: string; label: string; pausedUntil: string }[] = [];
   const operation = (operationId: string) => ({
     operationId,
     "x-devboxes": {
@@ -1463,6 +1468,9 @@ describe("devboxes connect", () => {
               "model-accounts.connect-complete",
               "model-accounts.add",
               "model-accounts.update",
+              "model-accounts.models",
+              "chat.policy",
+              "chat.configure-policy",
               "organizations.list",
             ].map(operation),
           ),
@@ -1602,6 +1610,31 @@ describe("devboxes connect", () => {
           },
         );
       }
+      if (pathname === refused?.path) {
+        const { status, code, message } = refused;
+        return Response.json({ error: { code, message } }, { status });
+      }
+      if (pathname === "/api/commands/chat/policy")
+        return Response.json({ enabled: true, candidates });
+      if (pathname === "/api/commands/model-accounts/models")
+        return Response.json(
+          [
+            { accountId: "account-0", modelId: "other", name: "Other", contextTokens: 400_000 },
+            { accountId: "account-2", modelId: "small", name: "Small", contextTokens: 128_000 },
+            { accountId: "account-2", modelId: "large", name: "Large", contextTokens: 400_000 },
+          ].map((model) => ({
+            ...model,
+            providerId: "anthropic",
+            efforts: [],
+            ...(selections.at(-1)?.includes(model.modelId) && {
+              newWork: { state: model.modelId === "small" ? "chat-only" : "runs" },
+            }),
+          })),
+        );
+      if (pathname === "/api/commands/chat/configure-policy") {
+        selections.push(await request.text());
+        return Response.json({ enabled: true, candidates: [], pausedAccounts });
+      }
       const written = await request.json();
       accountWrites.push({ operation: pathname, body: written });
       return Response.json({
@@ -1627,6 +1660,10 @@ describe("devboxes connect", () => {
   const reset = () => {
     manages = true;
     completeAnswers = [];
+    candidates = chosen;
+    refused = undefined;
+    pausedAccounts = [];
+    selections.length = 0;
     starts.length = 0;
     completions.length = 0;
     accountWrites.length = 0;
@@ -1645,6 +1682,156 @@ describe("devboxes connect", () => {
     expect(result.stdout).toBe("Connected Claude as model account account-1.\n");
     expect(`${result.stdout}${result.stderr}`).not.toContain(code);
     expect(completions).toEqual([{ organizationId, attemptId: "attempt-1", code }]);
+  });
+
+  const connectWithoutModel = async () => {
+    reset();
+    candidates = [];
+    const cli = await inTerminal(connectTo("anthropic"), { ...connection, TZ: "Europe/Berlin" });
+    await cli.answer("Paste the Anthropic API key", `${key}\r`);
+    return cli;
+  };
+  const where = `${api.url.origin}/settings/chat?organization=${organizationId}`;
+  const select = `Select one at ${where} or with devboxes invoke chat.configure-policy.`;
+  const question = "Which model should work and Chat run on?";
+  const lastLine = (screen: string) =>
+    Bun.stripANSI(screen).replaceAll("\r", "").trimEnd().split("\n").at(-1);
+
+  it.each([
+    {
+      picks: "Large",
+      keys: "\x1b[B\x1b[B\r",
+      modelId: "large",
+      says: "Work and Chat run on Large.",
+    },
+    {
+      picks: "Small, which only Chat can use",
+      keys: "\x1b[B\r",
+      modelId: "small",
+      says: `Chat runs on Small. No model is selected for work yet. ${select}`,
+    },
+  ])(
+    "asks which of the new account's models to use while none is selected, and says what the API runs on it: $picks",
+    async ({ keys, modelId, says }) => {
+      const cli = await connectWithoutModel();
+      await cli.answer(question, keys);
+
+      expect(await cli.exited).toBe(0);
+      expect({
+        offersAnotherAccounts: Bun.stripANSI(cli.screen()).includes("Other"),
+        says: lastLine(cli.screen()),
+        selections: selections.map((selection) => JSON.parse(selection)),
+      }).toEqual({
+        offersAnotherAccounts: false,
+        says,
+        selections: [{ organizationId, candidates: [{ accountId: "account-2", modelId }] }],
+      });
+    },
+  );
+
+  it("marks a model that is too small for work while it's highlighted", async () => {
+    const cli = await connectWithoutModel();
+    await cli.answer(question, "\x1b[B");
+    const marked = await cli.shows("Chat only");
+    cli.type("\x1b");
+
+    expect(await cli.exited).toBe(0);
+    expect(marked).toBe(true);
+  });
+
+  it.each([
+    { left: "with Enter", keys: "\r" },
+    { left: "with Esc", keys: "\x1b" },
+  ])(
+    "ends well and says where to select a model when the person leaves the question $left",
+    async ({ keys }) => {
+      const cli = await connectWithoutModel();
+      await cli.answer(question, keys);
+
+      expect(await cli.exited).toBe(0);
+      expect(lastLine(cli.screen())).toBe(`No model is selected yet. ${select}`);
+      expect(selections).toEqual([]);
+    },
+  );
+
+  it("keeps asking for a model when Enter finds none", async () => {
+    const cli = await connectWithoutModel();
+    await cli.answer(question, "zzz\r");
+    const asked = await cli.shows("Choose a model.");
+    cli.type("\x7f\x7f\x7flarge\r");
+
+    expect(await cli.exited).toBe(0);
+    expect({ asked, says: lastLine(cli.screen()) }).toEqual({
+      asked: true,
+      says: "Work and Chat run on Large.",
+    });
+  });
+
+  it("says until when the account's limit is used up, so nobody starts work that waits", async () => {
+    const cli = await connectWithoutModel();
+    pausedAccounts = [
+      { accountId: "account-2", label: "Claude", pausedUntil: "2026-12-28T13:30:00.000Z" },
+    ];
+    await cli.answer(question, "\x1b[B\x1b[B\r");
+
+    expect(await cli.exited).toBe(0);
+    expect(lastLine(cli.screen())).toBe(
+      "Large is selected. Claude has used up its limit until 28 Dec 2026, 14:30, so nothing runs on it before then.",
+    );
+  });
+
+  it("ends well and says why when Chat can't run the model", async () => {
+    const message = "Chat cannot run anthropic models yet. Choose a model from another provider.";
+    const cli = await connectWithoutModel();
+    refused = {
+      path: "/api/commands/chat/configure-policy",
+      status: 409,
+      code: "CHAT_PROVIDER_UNSUPPORTED",
+      message,
+    };
+    await cli.answer(question, "\x1b[B\x1b[B\r");
+
+    expect(await cli.exited).toBe(0);
+    expect(lastLine(cli.screen())).toBe(`${message} ${select}`);
+  });
+
+  const connected = (flags: readonly string[]) =>
+    flags.length > 0
+      ? `${JSON.stringify({ status: "completed", accountId: "account-2" })}\n`
+      : "Connected Claude as model account account-2.\n";
+  const script = (flags: readonly string[]) =>
+    runCli([...connectTo("anthropic"), ...flags], connection, undefined, `${key}\n`);
+
+  it.each([{ flags: [] }, { flags: ["--json"] }])(
+    "asks a script for no model while none is selected, and says where to select one: $flags",
+    async ({ flags }) => {
+      reset();
+      candidates = [];
+
+      expect(await script(flags)).toEqual({
+        exitCode: 0,
+        stdout: connected(flags),
+        stderr: `No model is selected yet. ${select}\n`,
+      });
+      expect(selections).toEqual([]);
+    },
+  );
+
+  it("ends well for a token that may connect an account but not read the Chat policy, and says where to look", async () => {
+    reset();
+    const message = "This delegation does not authorize the command.";
+    refused = {
+      path: "/api/commands/chat/policy",
+      status: 403,
+      code: "DELEGATION_UNAVAILABLE",
+      message,
+    };
+
+    expect(await script([])).toEqual({
+      exitCode: 0,
+      stdout: connected([]),
+      stderr: `devboxes couldn't check whether a model is selected: ${message} See ${where}.\n`,
+    });
   });
 
   it("refuses a provider the person can't connect, with the reason, before it starts a sign-in or reads a key", async () => {
