@@ -286,12 +286,18 @@ with the read-only login when the Run may only read.
 objects with its Run token. A read covers the input files and workspaces of its
 Session, the handoff its Session starts from, its Run's Skill files and its
 Project's tool cache. An upload goes to an artifact or tool-cache entry the
-Task registered. 404 with `OBJECT_LOST` says that the object store no longer has
-the bytes of an object the Task may read; `/payload` answers the same for the
-conversation the Run would continue. No repeat helps then. The Run ends with
-`workspaceUnapplicable` when its Session's workspace or conversation is lost. It goes on
-without a posted file, a Skill's file or a saved tool-cache folder, and its
-instructions name the first two.
+Task registered. A Runner's Task uploads each file to the object store itself,
+except its conversation and an empty file:
+`/artifact-upload` gives it the signed address, its headers and the Runner's
+name in `store`, which the executor uses in place of `upload`, without the Run
+token. The executor stops trying when the API answers and the uploads have
+failed for a minute. An upload that is under way counts as the Run's progress.
+404 with `OBJECT_LOST` says that the object store no longer has the bytes of an
+object the Task may read; `/payload` answers the same for the conversation the Run
+would continue. No repeat helps then. The Run ends with `workspaceUnapplicable`
+when its Session's workspace or conversation is lost. It goes on without a
+posted file, a Skill's file or a saved tool-cache folder, and its instructions
+name the first two.
 
 A Claude subscription Run's Claude Code runs as uid 1002, which the agent can't
 read, signal or trace:
