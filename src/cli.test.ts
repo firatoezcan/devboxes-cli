@@ -466,7 +466,7 @@ describe("devboxes invoke", () => {
         port: 0,
         fetch: () =>
           Response.json(
-            { error: { code: "COMPUTE_CREDIT_EXHAUSTED", message: sentence, details } },
+            { error: { code: "NO_CREDIT", message: sentence, details } },
             { status: 409 },
           ),
       });
@@ -489,11 +489,10 @@ describe("devboxes invoke", () => {
         { renewsAt: at },
       ),
     }).toEqual({
-      renews:
-        "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The usage renews on January 1, 2027 at 00:00 Berlin time.",
-      ends: "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The plan ends on January 1, 2027 at 00:00 Berlin time.",
+      renews: "NO_CREDIT (HTTP 409): The usage renews on January 1, 2027 at 00:00 Berlin time.",
+      ends: "NO_CREDIT (HTTP 409): The plan ends on January 1, 2027 at 00:00 Berlin time.",
       onTheMembersClock:
-        "COMPUTE_CREDIT_EXHAUSTED (HTTP 409): The usage renews on January 1, 2027 at 08:00 Tokyo time.",
+        "NO_CREDIT (HTTP 409): The usage renews on January 1, 2027 at 08:00 Tokyo time.",
     });
   });
 
