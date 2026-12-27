@@ -3139,15 +3139,14 @@ describe("devboxes runner listen", () => {
         { status: 503 },
       );
     });
-    await until(() => streamRefusals >= 2 || runner.listener.exitCode !== null);
+    await until(() => (streamRefusals >= 2 && claims >= 2) || runner.listener.exitCode !== null);
 
     expect({
       exitCode: runner.listener.exitCode,
-      askedAgain: claims > 1,
       said: runner.output.stderr.match(
         /devboxes lost the API's wake stream, and reads it again: .*The wake stream is restarting\./g,
       )?.length,
-    }).toEqual({ exitCode: null, askedAgain: true, said: 1 });
+    }).toEqual({ exitCode: null, said: 1 });
   }, 60_000);
 
   it.each([
