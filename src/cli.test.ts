@@ -855,6 +855,24 @@ describe("devboxes invoke in a terminal", () => {
               },
               required: ["organizationId", "projectId"],
             }),
+            operation("chat.web-post", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                text: { type: "string" },
+                files: { type: "array", items: uuid },
+              },
+              required: ["organizationId", "text"],
+            }),
+            operation("chat.web-upload", {
+              type: "object",
+              properties: {
+                organizationId: uuid,
+                name: { type: "string" },
+                content: { type: "string" },
+              },
+              required: ["organizationId", "name", "content"],
+            }),
             operation("chat.configure-policy", {
               type: "object",
               properties: {
@@ -1068,6 +1086,8 @@ describe("devboxes invoke in a terminal", () => {
           },
           { status: 409 },
         );
+      if (pathname === "/api/commands/chat/web-upload")
+        return Response.json({ id: `upload-${requests.length}` });
       return Response.json({ sessionId: "session-1" });
     },
   });
@@ -1094,6 +1114,59 @@ describe("devboxes invoke in a terminal", () => {
         instruction: "Write this week's churn report.",
       },
     });
+  });
+
+  it("uploads the files that --file names and sends them with the message, after the ones in the input", async () => {
+    requests.length = 0;
+    const folder = await mkdtemp(join(fixtureDirectory, "files-"));
+    const photo = join(folder, "invoice.jpg");
+    const notes = join(folder, "notes.txt");
+    await writeFile(photo, new Uint8Array([255, 216, 255, 0]));
+    await writeFile(notes, "Book it under travel.");
+    const organizationId = organizations[0]?.id;
+    const input = { organizationId, text: "Enter this invoice.", files: ["upload-0"] };
+
+    const result = await runCli(
+      ["--json", "invoke", "chat.web-post", "--input", JSON.stringify(input)].concat(
+        ["--file", photo],
+        ["--file", notes],
+      ),
+      connection,
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([
+      {
+        path: "/api/commands/chat/web-upload",
+        body: { organizationId, name: "invoice.jpg", content: "/9j/AA==" },
+      },
+      {
+        path: "/api/commands/chat/web-upload",
+        body: { organizationId, name: "notes.txt", content: btoa("Book it under travel.") },
+      },
+      {
+        path: "/api/commands/chat/web-post",
+        body: { ...input, files: ["upload-0", "upload-1", "upload-2"] },
+      },
+    ]);
+  });
+
+  it.each([
+    ["a file that isn't there", "chat.web-post", "FILE_NOT_FOUND"],
+    ["a file for a command that takes none", "sessions.dispatch", "INVALID_USAGE"],
+  ])("sends nothing with %s", async (_case, command, code) => {
+    requests.length = 0;
+    const result = await runCli(
+      ["--json", "invoke", command, "--input", "{}"].concat([
+        "--file",
+        join(fixtureDirectory, "absent.pdf"),
+      ]),
+      connection,
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+    expect(requests).toEqual([]);
   });
 
   it("takes the input as JSON in the command itself", async () => {
