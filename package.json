@@ -15,8 +15,8 @@
     "build": "bun scripts/build-cli-binaries.ts",
     "build:smoke": "bun scripts/build-cli-binaries.ts --smoke",
     "devboxes:local": "bun src/cli.ts",
-    "test": "bun ../../scripts/run-workspace-tests.ts --task=test --timeout=60000 --changed=${DEVBOXES_CHANGED_BASE:-origin/dev}",
-    "test:full": "bun ../../scripts/run-workspace-tests.ts --task=test:full --timeout=60000"
+    "test": "bun ../../scripts/run-workspace-tests.ts --task=test --parallel=4 --timeout=60000 --changed=${DEVBOXES_CHANGED_BASE:-origin/dev}",
+    "test:full": "bun ../../scripts/run-workspace-tests.ts --task=test:full --parallel=4 --timeout=60000"
   },
   "dependencies": {
     "@better-fetch/fetch": "catalog:",
