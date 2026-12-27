@@ -21,8 +21,10 @@ describe("devboxes runner listen", () => {
   const containerChanges: string[] = [];
   const vanishing = new Set<string>();
   let imagePulls = 0;
+  // @ts-expect-error
   const docker = Bun.serve({
     unix: join(fixtureDirectory, "docker.sock"),
+    idleTimeout: 0,
     fetch: (request) => {
       const { pathname } = new URL(request.url);
       if (pathname.endsWith("/events")) return new Response(new ReadableStream());
@@ -885,6 +887,8 @@ describe("devboxes runner listen", () => {
       },
     });
     await using runner = await spawnListener(api.url.origin);
+    await until(() => reported.length >= 1 || runner.listener.exitCode !== null);
+    runner.wake();
     await until(() => reported.length >= 2 || runner.listener.exitCode !== null);
 
     expect({
@@ -920,6 +924,8 @@ describe("devboxes runner listen", () => {
       },
     });
     await using runner = await spawnListener(api.url.origin);
+    await until(() => reports.length >= 2 || runner.listener.exitCode !== null);
+    runner.wake();
     await until(() => reports.length >= 4 || runner.listener.exitCode !== null);
 
     expect({
