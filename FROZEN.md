@@ -385,11 +385,12 @@ up.
 
 A Run of a taskbox Project has no repository. Its payload's `taskbox` names the
 workspace archive that the Session's checkpoint saved, or null for none, and is
-null in every other Run. The executor of a taskbox Run uses no Git: it unpacks
-that gzip tar into a plain workspace directory, saves the directory the same way
-for its checkpoint, through the tool cache's safe pack and unpack. An archive of
-0 bytes means that the last Run's files couldn't be kept, and it unpacks
-nothing. `/started`
+null in every other Run. The executor of a taskbox Run unpacks that gzip tar into
+a plain workspace directory and saves the directory the same way for its
+checkpoint, through the tool cache's safe pack and unpack. What a repository inside
+that directory tells Git to ignore stays out of the checkpoint's archive, but not
+out of the one that the Run hands to work it starts. An archive of 0 bytes means
+that the last Run's files couldn't be kept, and it unpacks nothing. `/started`
 takes no repository commit: the API refuses it for a Run with a repository whose
 `/repository` was never prepared. An executor that asks `/repository` for a taskbox Run
 runs another release than the API, so it gets `EXECUTOR_RELEASE_MISMATCH`, which
@@ -398,8 +399,8 @@ refuses a taskbox Run with `REPOSITORY_UNAVAILABLE`. Admission refuses such a
 Run a publish node and any `repositories` operation.
 
 When the agent calls a `sessions.dispatch` capability, the executor first packs
-the workspace as its checkpoint does, a taskbox's archive or a repository's
-changes bundle, and uploads it as a `handoff` artifact. An empty bundle uploads
+the workspace, a taskbox's whole archive with the files Git ignores or a repository's
+changes bundle as in its checkpoint, and uploads it as a `handoff` artifact. An empty bundle uploads
 nothing. `/capability` then carries the artifact as `workspaceArtifactId`. The
 API passes it to `sessions.dispatch` as `workspace`, which accepts only a
 handoff of the calling Run. The new Session records it as its start workspace,
