@@ -388,7 +388,7 @@ workspace archive that the Session's checkpoint saved, or null for none, and is
 null in every other Run. The executor of a taskbox Run uses no Git: it unpacks
 that gzip tar into a plain workspace directory, saves the directory the same way
 for its checkpoint, through the tool cache's safe pack and unpack. An archive of
-0 bytes means that the last Run's files were too large to keep, and it unpacks
+0 bytes means that the last Run's files couldn't be kept, and it unpacks
 nothing. `/started`
 takes no repository commit: the API refuses it for a Run with a repository whose
 `/repository` was never prepared. An executor that asks `/repository` for a taskbox Run
