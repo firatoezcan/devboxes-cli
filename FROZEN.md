@@ -177,8 +177,8 @@ boundaries, not compatibility guarantees for retired protocols.
 
 The Runner stages the SHA-256-verified executor and mounts it read-only at
 `/usr/local/bin/devboxes-executor`. The container starts as `0:1000` with
-`DAC_OVERRIDE`, `KILL`, `SETGID`, and `SETUID`; it drops all other capabilities
-and uses `no-new-privileges`.
+`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, and `SETUID`; it drops all
+other capabilities and uses `no-new-privileges`.
 
 The Runner writes the executor's token to the container's stdin when it starts
 the container, and closes it. Bootstrap reads it as root before the privilege
@@ -202,12 +202,11 @@ itself non-dumpable (`PR_SET_DUMPABLE`) before importing the native execution
 module, so the agent's processes, which its launcher runs at uid 1001, cannot
 read its environment, memory or file descriptors.
 
-In a managed actor the executor starts a third launcher before it drops. It
-stays root and runs the commands of the agent's `devboxes_change_system`. It is
-plain root in the actor, so the agent can reach the executor and Claude Code of
-its own Task through it, and what they hold, which is stand-ins. A Runner's
-container has no such launcher, and its agent no such tool, because its executor
-holds the Organization's real model credential
+The executor starts a third launcher before it drops. It stays root and runs the
+commands of the agent's `devboxes_change_system`. It is plain root in the Task's
+own actor or container, so the agent can reach the executor and Claude Code of
+its own Task through it, and what they hold: stand-ins in a managed actor, and
+the Organization's real model credential on a Runner
 (DEC-agent-changes-system-with-a-reason).
 
 Bootstrap also puts a `docker` script on the agent's PATH in a managed actor
@@ -299,8 +298,8 @@ when its Session's workspace or conversation is lost. It goes on without a
 posted file, a Skill's file or a saved tool-cache folder, and its instructions
 name the first two.
 
-A Claude subscription Run's Claude Code runs as uid 1002, which the agent can't
-read, signal or trace:
+A Claude subscription Run's Claude Code runs as uid 1002, which the agent's
+ordinary processes can't read, signal or trace:
 
 - The Task container has the official Claude Code binary at
   `/run/devboxes/claude-code/claude`, owned by 1002:1002 with mode 0500, on a
