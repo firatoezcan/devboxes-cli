@@ -1,5 +1,17 @@
 # devboxes
 
+## 0.24.0
+
+### Minor Changes
+
+- fc0abbc: On your own Runner, an install as root can now also give files to another user and unpack another user's archive.
+- 9c906bc: `--file invoice.jpg` on `devboxes invoke` sends a file from your computer: with a message to devboxes, with new work, or to work that is running. Repeat it for each file.
+
+### Patch Changes
+
+- 6680b0b: `devboxes runner listen` no longer waits forever when Docker breaks off while it prepares Claude Code. That start fails, and devboxes tries it again.
+- The install script no longer ends with "Next: devboxes login", which was wrong for most people who ran it.
+
 ## 0.23.0
 
 ### Minor Changes

@@ -147,4 +147,3 @@ case ":${PATH}:" in
     echo "  ${path_line}"
     ;;
 esac
-echo "Next: devboxes login"
