@@ -1,5 +1,11 @@
 # devboxes
 
+## 0.24.1
+
+### Patch Changes
+
+- da2011e: While `devboxes runner listen` can't reach devboxes or Docker, it no longer tries more and more often the longer that lasts. Once both are back, it looks for work again within a minute.
+
 ## 0.24.0
 
 ### Minor Changes
