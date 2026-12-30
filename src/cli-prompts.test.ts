@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { JsonValue } from "@devboxes/protocol/json";
+import type { JsonValue } from "./protocol/json";
 import Type from "typebox";
 import Value from "typebox/value";
 

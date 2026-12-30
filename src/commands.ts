@@ -6,11 +6,11 @@ import {
   type CatalogCommand,
   catalogCommands,
   commandDocumentSchema,
-} from "@devboxes/protocol/command-catalog";
-import { JsonValueSchema, type JsonValue } from "@devboxes/protocol/json";
-import { dayAndNamedTime } from "@devboxes/protocol/named-time";
-import { redactedSecret, secretRedactingReviver } from "@devboxes/protocol/secret-redaction";
-import { describeErrors } from "@devboxes/protocol/validation-errors";
+} from "./protocol/command-catalog";
+import { JsonValueSchema, type JsonValue } from "./protocol/json";
+import { dayAndNamedTime } from "./protocol/named-time";
+import { redactedSecret, secretRedactingReviver } from "./security/secret-redaction";
+import { describeErrors } from "./values/validation-errors";
 import { defaultTextMapGetter, ROOT_CONTEXT, trace } from "@opentelemetry/api";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import { EventSourceParserStream } from "eventsource-parser/stream";

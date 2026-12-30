@@ -1,0 +1,13 @@
+diff --git a/build/schema/engine/uniqueItems.mjs b/build/schema/engine/uniqueItems.mjs
+index 8a4e806..b69a017 100644
+--- a/build/schema/engine/uniqueItems.mjs
++++ b/build/schema/engine/uniqueItems.mjs
+@@ -37,7 +37,7 @@ export function ErrorUniqueItems(_stack, context, schemaPath, instancePath, sche
+     const duplicateItems = value.reduce((result, value, index) => {
+         const hash = Hashing.Hash(value);
+         if (set.has(hash))
+-            return [...result, index];
++            result.push(index);
+         set.add(hash);
+         return result;
+     }, []);
