@@ -98,7 +98,7 @@ boundaries, not compatibility guarantees for retired protocols.
   Task callbacks for the Run's model account.
   `execution/task-credentials.ts` validates a managed Task's signed Run token, or a
   Runner Task's relayed Runner credential, against the Task and Run, and a
-  managed Task's token against the TCP peer that ingress-nginx reports in
+  managed Task's token against the TCP peer that the ingress reports in
   `X-Devboxes-Peer`, which must be in `DEVBOX_MANAGED_TASK_SOURCE_CIDRS`.
   `execution/authority.ts` checks the Organization and the current actor's
   authority, and ends a Run's credentials 24 hours after the Run started.
