@@ -1,6 +1,6 @@
 {
   "name": "devboxes",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "private": true,
   "description": "devboxes CLI: discover and invoke application commands, authenticate, run execution capacity, and serve stdio MCP.",
   "homepage": "https://github.com/firatoezcan/devboxes-cli#readme",
@@ -17,7 +17,7 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@opentelemetry/api": "1.9.1",
     "@opentelemetry/core": "2.7.0",
-    "better-auth": "1.7.13",
+    "better-auth": "1.7.31",
     "commander": "^14.0.3",
     "dockerode": "5.0.1",
     "effect": "4.1.0",
@@ -52,8 +52,8 @@
     "test:full": "bun test --isolate --no-orphans --timeout 60000"
   },
   "patchedDependencies": {
+    "better-auth@1.7.31": "patches/better-auth.patch",
     "typebox@1.4.3": "patches/typebox@1.4.3.patch",
-    "better-auth@1.7.13": "patches/better-auth.patch",
     "drizzle-kit@1.0.0-rc.5": "patches/drizzle-kit@1.0.0-rc.5.patch",
     "@tanstack/react-router@1.170.46": "patches/@tanstack__react-router@1.170.46.patch"
   }

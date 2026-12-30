@@ -124,6 +124,7 @@ export const commandContractSchema = Type.Union([
           Type.Array(Type.Enum(organizationRoles), { uniqueItems: true, minItems: 1 }),
         ),
       ),
+      approvedByMessage: Type.Optional(Type.Literal(true)),
       postsAtOnce: Type.Optional(Type.Literal(true)),
       chatOwnRequests: Type.Optional(Type.Literal(true)),
       ...contractFields,

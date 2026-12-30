@@ -1,0 +1,37 @@
+#!/bin/sh
+
+native_binary() {
+  file=$0
+  while [ -L "$file" ]; do
+    link=$(command -p readlink "$file")
+    case $link in
+      /*) file=$link ;;
+      *) file=${file%/*}/$link ;;
+    esac
+  done
+  package=$(CDPATH= cd -P -- "${file%/*}/.." && pwd)
+
+  targets=
+  case $(command -p uname -sm) in
+    "Darwin arm64") targets="darwin-arm64 darwin-x64" ;;
+    "Darwin x86_64") targets="darwin-x64 darwin-arm64" ;;
+    "Linux aarch64") [ -e /lib/ld-linux-aarch64.so.1 ] && targets=linux-arm64 ;;
+    "Linux x86_64") [ -e /lib64/ld-linux-x86-64.so.2 ] && targets=linux-x64 ;;
+  esac
+
+  for target in $targets; do
+    for modules in "$package/node_modules" "${package%/*}"; do
+      binary=$modules/@devboxes/cli-$target/bin/devboxes.exe
+      if [ -x "$binary" ]; then
+        printf %s "$binary"
+        return
+      fi
+    done
+  done
+
+  echo "devboxes found no binary for this machine. On macOS and glibc Linux (arm64 or x64), reinstall it with optional dependencies enabled, or download it from https://github.com/firatoezcan/devboxes-cli/releases/latest. On Windows, use WSL 2 or install @devboxes/cli-win32-x64." >&2
+  return 1
+}
+
+devboxes_binary=$(native_binary) || exit 1
+exec "$devboxes_binary" "$@"
