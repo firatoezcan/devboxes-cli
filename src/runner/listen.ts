@@ -558,6 +558,7 @@ export const listen = async (options: {
   };
   let unreadable: string | null = null;
   let online = false;
+  let looks = 0;
   void follow("the API's wake stream", readEvents);
   void follow("Docker's container events", readDockerEvents);
   try {
@@ -568,6 +569,7 @@ export const listen = async (options: {
         });
       asked = false;
       last = stopping;
+      const current = ++looks;
       const failure = await look();
       if (stopping) continue;
       if (!failure && !online) {
@@ -586,7 +588,9 @@ export const listen = async (options: {
       const delay = backoff(failures);
       if (failure.message !== logged)
         console.error(`Looking for work again in ${Math.ceil(delay / 1_000)}s: ${failure}`);
-      void Bun.sleep(delay).then(wake);
+      void Bun.sleep(delay).then(() => {
+        if (current === looks) wake();
+      });
     }
   } finally {
     await Promise.all(starting.values());
