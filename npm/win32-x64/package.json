@@ -7,6 +7,9 @@
     "type": "git",
     "url": "git+https://github.com/firatoezcan/devboxes-cli.git"
   },
+  "bin": {
+    "devboxes": "bin/devboxes.exe"
+  },
   "files": [
     "bin/devboxes.exe"
   ],

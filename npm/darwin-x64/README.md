@@ -1,7 +1,7 @@
 # @devboxes/cli-darwin-x64
 
 This package contains the compiled devboxes CLI for `darwin/x64`. The
-`devboxes` launcher selects it from the platform-specific optional dependencies.
+`devboxes` package installs it as an optional dependency and starts it.
 It contains no separate application implementation or test framework.
 
 The package declares `os: darwin` and `cpu: x64` and ships
@@ -19,8 +19,8 @@ pnpm vp run validate:cli-binary-release-test
 pnpm vp run validate:cli-release-test
 ```
 
-These owners check release assembly, platform metadata, packaging, launcher
-selection, and installation boundaries. Cross-platform inspection does not prove
+These owners check release assembly, platform metadata, packaging, and
+installation boundaries. Cross-platform inspection does not prove
 that a binary executes on the target operating system.
 
 To compile this target without publishing:

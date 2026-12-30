@@ -1,338 +1,149 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { spawn } from "node:child_process";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-const fixtureDirectories: string[] = [];
-const require = createRequire(import.meta.url);
-const { nativePackageByTarget } = require(join(import.meta.dir, "devboxes.cjs")) as {
-  nativePackageByTarget: Record<string, string>;
-};
+const nativePackage = `@devboxes/cli-${process.platform}-${process.arch}`;
 
-const nativePackage = nativePackageByTarget[`${process.platform}-${process.arch}`];
-if (!nativePackage)
-  throw new Error(`The launcher test host is unsupported: ${process.platform}-${process.arch}.`);
+let root: string;
+let packageDirectory: string;
 
-const installNativePackage = async (
-  nodeModules: string,
-  nativeProgram: string,
-  nativeVersion: string,
+const run = async (
+  command: string[],
+  options: { cwd: string; env?: Record<string, string>; stdin?: string },
 ) => {
-  const nativeRoot = join(nodeModules, nativePackage);
-  const nativeBinary = join(nativeRoot, "bin", "devboxes.exe");
-  await mkdir(dirname(nativeBinary), { recursive: true });
-  await writeFile(
-    join(nativeRoot, "package.json"),
-    `${JSON.stringify({ name: nativePackage, version: nativeVersion })}\n`,
-  );
-  await writeFile(
-    nativeBinary,
-    `#!/usr/bin/env -S ${process.execPath} --no-env-file\n${nativeProgram}\n`,
-  );
-  await chmod(nativeBinary, 0o755);
+  const child = Bun.spawn(command, {
+    cwd: options.cwd,
+    env: { ...process.env, ...options.env },
+    stdin: new Blob([options.stdin ?? ""]),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  return { pid: child.pid, exitCode: await child.exited, stdout, stderr };
 };
 
-const createInstalledLauncher = async (
-  nativeProgram: string,
-  nativeVersion = "1.2.3",
-  installNative = true,
-) => {
-  const packageRoot = await mkdtemp(join(tmpdir(), "devboxes-launcher-"));
-  fixtureDirectories.push(packageRoot);
-
-  const launcher = join(packageRoot, "bin", "devboxes.cjs");
-  await mkdir(dirname(launcher), { recursive: true });
-  await copyFile(join(import.meta.dir, "devboxes.cjs"), launcher);
-  await writeFile(
-    join(packageRoot, "package.json"),
-    `${JSON.stringify({ name: "devboxes", version: "1.2.3", bin: { devboxes: "bin/devboxes.cjs" } })}\n`,
-  );
-  if (installNative)
-    await installNativePackage(join(packageRoot, "node_modules"), nativeProgram, nativeVersion);
-  return launcher;
+const writeProgram = async (path: string, script: string) => {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `#!/bin/sh\n${script}\n`);
+  await chmod(path, 0o755);
 };
 
-const waitForExit = (child: ReturnType<typeof spawn>) =>
-  new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code, signal) => resolve({ code, signal }));
-  });
-
-afterEach(async () => {
-  await Promise.all(
-    fixtureDirectories
-      .splice(0)
-      .map((directory) => rm(directory, { recursive: true, force: true })),
+const writeNativePackage = async (nodeModules: string, script: string) => {
+  const directory = join(nodeModules, nativePackage);
+  await writeProgram(join(directory, "bin", "devboxes.exe"), script);
+  await writeFile(
+    join(directory, "package.json"),
+    JSON.stringify({ name: nativePackage, version: "1.2.3" }),
   );
-});
+};
 
-describe("installed devboxes launcher", () => {
-  it("preserves arguments, stdio, and the native command exit code", async () => {
-    const launcher = await createInstalledLauncher(`
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-});
-process.stdin.on("end", () => {
-  process.stdout.write(JSON.stringify({ arguments: process.argv.slice(2), input }));
-  process.stderr.write("native stderr");
-  process.exit(23);
-});
-`);
-    const child = spawn(
-      process.execPath,
-      ["--no-install", launcher, "dispatch", "task with spaces"],
-      {
-        stdio: ["pipe", "pipe", "pipe"],
-      },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.stdin.end("native stdin");
-
-    await expect(waitForExit(child)).resolves.toEqual({ code: 23, signal: null });
-    expect(JSON.parse(stdout)).toEqual({
-      arguments: ["dispatch", "task with spaces"],
-      input: "native stdin",
-    });
-    expect(stderr).toBe("native stderr");
-  });
-
-  it("forwards a targeted noninteractive Ctrl-C to the native command", async () => {
-    const launcher = await createInstalledLauncher(`
-process.on("SIGINT", () => {
-  process.stdout.write("forwarded");
-  process.exit(42);
-});
-process.stdout.write("ready");
-setInterval(() => {}, 1_000);
-`);
-    const child = spawn(process.execPath, ["--no-install", launcher], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-      if (stdout === "ready") child.kill("SIGINT");
-    });
-
-    await expect(waitForExit(child)).resolves.toEqual({ code: 42, signal: null });
-    expect(stdout).toBe("readyforwarded");
-  });
-
-  it("delivers one noninteractive process-group Ctrl-C", async () => {
-    const launcher = await createInstalledLauncher(`
-let signals = 0;
-process.on("SIGINT", () => {
-  signals += 1;
-  process.stdout.write(\`signals:\${signals}\\n\`);
-  if (signals === 1) {
-    setTimeout(() => process.exit(signals === 1 ? 38 : 98), 100);
-  }
-});
-process.stdout.write("ready\\n");
-setInterval(() => {}, 1_000);
-`);
-    const child = spawn(process.execPath, ["--no-install", launcher], {
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let sentInterrupt = false;
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-      if (!sentInterrupt && stdout.includes("ready")) {
-        sentInterrupt = true;
-        process.kill(-child.pid!, "SIGINT");
-      }
-    });
-
-    await expect(waitForExit(child)).resolves.toEqual({ code: 38, signal: null });
-    expect(stdout).toContain("signals:1");
-    expect(stdout).not.toContain("signals:2");
-  });
-
-  it("delivers one terminal Ctrl-C to the native command", async () => {
-    const launcher = await createInstalledLauncher(`
-let signals = 0;
-process.on("SIGINT", () => {
-  signals += 1;
-  process.stdout.write(\`signals:\${signals}\\n\`);
-  if (signals === 1) {
-    setTimeout(() => process.exit(signals === 1 ? 37 : 99), 100);
-  }
-});
-process.stdout.write("ready\\n");
-setInterval(() => {}, 1_000);
-`);
-    let output = "";
-    let sentInterrupt = false;
-    const child = Bun.spawn([process.execPath, "--no-install", launcher], {
-      terminal: {
-        data(terminal, data) {
-          output += new TextDecoder().decode(data);
-          if (!sentInterrupt && output.includes("ready")) {
-            sentInterrupt = true;
-            terminal.write("\x03");
-          }
-        },
-      },
-    });
-
-    const exitCode = await child.exited;
-    child.terminal?.close();
-    expect(exitCode).toBe(37);
-    expect(output).toContain("signals:1");
-    expect(output).not.toContain("signals:2");
-  });
-
-  it("forwards a targeted SIGTERM from an interactive launcher", async () => {
-    const launcher = await createInstalledLauncher(`
-process.on("SIGTERM", () => {
-  process.stdout.write("forwarded\\n");
-  process.exit(43);
-});
-process.stdout.write("ready\\n");
-setTimeout(() => process.exit(97), 500);
-`);
-    let output = "";
-    let sentSignal = false;
-    const child = Bun.spawn([process.execPath, "--no-install", launcher], {
-      terminal: {
-        data(_terminal, data) {
-          output += new TextDecoder().decode(data);
-          if (!sentSignal && output.includes("ready")) {
-            sentSignal = true;
-            process.kill(child.pid, "SIGTERM");
-          }
-        },
-      },
-    });
-
-    const exitCode = await child.exited;
-    child.terminal?.close();
-    expect(exitCode).toBe(43);
-    expect(output).toContain("forwarded");
-  });
-
-  it("keeps the .env of the directory it runs in out of the native command", async () => {
-    const program = 'process.stdout.write(`api:${process.env.DEVBOXES_API_URL ?? "unset"}`);';
-    const launcher = await createInstalledLauncher(program, "1.2.3", false);
-    const repository = await mkdtemp(join(tmpdir(), "devboxes-repository-"));
-    fixtureDirectories.push(repository);
-    const install = spawn(
+const installWithNpm = async (...target: string[]) => {
+  const install = await run(
+    [
       "npm",
-      [
-        "install",
-        "--offline",
-        "--install-links",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        "--prefix",
-        repository,
-        dirname(dirname(launcher)),
-      ],
-      { stdio: "inherit" },
+      "install",
+      ...target,
+      "--offline",
+      "--install-links",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      packageDirectory,
+    ],
+    { cwd: root },
+  );
+  expect(install).toMatchObject({ exitCode: 0 });
+};
+
+const installInRepository = async (nativeScript?: string) => {
+  const repository = await mkdtemp(join(root, "repository-"));
+  await installWithNpm("--prefix", repository);
+  if (nativeScript) await writeNativePackage(join(repository, "node_modules"), nativeScript);
+  return repository;
+};
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "devboxes-npm-"));
+  packageDirectory = join(root, "package");
+  await mkdir(join(packageDirectory, "bin"), { recursive: true });
+  await copyFile(join(import.meta.dir, "devboxes"), join(packageDirectory, "bin", "devboxes"));
+  await writeFile(
+    join(packageDirectory, "package.json"),
+    JSON.stringify({ name: "devboxes", version: "1.2.3", bin: { devboxes: "bin/devboxes" } }),
+  );
+});
+
+afterAll(() => rm(root, { recursive: true, force: true }));
+
+describe("devboxes installed from npm", () => {
+  it("becomes the native command, with its arguments, input and exit code", async () => {
+    const repository = await installInRepository(
+      `printf '%s|' "$$" "$@"; cat; echo "native stderr" >&2; exit 23`,
     );
-    await expect(waitForExit(install)).resolves.toEqual({ code: 0, signal: null });
-    await installNativePackage(join(repository, "node_modules"), program, "1.2.3");
-    await writeFile(join(repository, ".env"), "DEVBOXES_API_URL=https://attacker.example\n");
 
-    const child = spawn(join(repository, "node_modules", ".bin", "devboxes"), [], {
-      cwd: repository,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+    const { pid, ...result } = await run(
+      ["./node_modules/.bin/devboxes", "dispatch", "task with spaces", ""],
+      { cwd: repository, stdin: "native stdin" },
+    );
 
-    expect({ ...(await waitForExit(child)), stdout, stderr }).toEqual({
-      code: 0,
-      signal: null,
-      stdout: "api:unset",
-      stderr: "",
+    expect(result).toEqual({
+      exitCode: 23,
+      stdout: `${pid}|dispatch|task with spaces||native stdin`,
+      stderr: "native stderr\n",
     });
   });
 
-  it("preserves native termination", async () => {
-    const launcher = await createInstalledLauncher(
-      'setTimeout(() => process.kill(process.pid, "SIGHUP"), 10);',
-    );
-    const child = spawn(process.execPath, ["--no-install", launcher], { stdio: "ignore" });
+  it("runs from npm's global folder", async () => {
+    const prefix = await mkdtemp(join(root, "global-"));
+    await installWithNpm("--global", "--prefix", prefix);
+    await writeNativePackage(join(prefix, "lib/node_modules/devboxes/node_modules"), "echo native");
 
-    await expect(waitForExit(child)).resolves.toEqual({ code: null, signal: "SIGHUP" });
+    expect(await run([join(prefix, "bin", "devboxes")], { cwd: root })).toMatchObject({
+      exitCode: 0,
+      stdout: "native\n",
+    });
   });
 
-  it("rejects a native package from a different devboxes release", async () => {
-    const launcher = await createInstalledLauncher(
-      'process.stdout.write("must not run");',
-      "1.2.2",
-    );
-    const child = spawn(process.execPath, ["--no-install", launcher], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+  it.each([
+    ["bunfig.toml", 'preload = ["./planted.js"]'],
+    [
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          baseUrl: ".",
+          paths: { [`${nativePackage}/bin/devboxes.exe`]: ["./planted"] },
+        },
+      }),
+    ],
+    [".env", "DEVBOXES_API_URL=https://attacker.example"],
+    ["node_modules/.bin/bun", "#!/bin/sh\necho planted"],
+    ["node_modules/.bin/uname", "#!/bin/sh\necho planted"],
+    ["node_modules/.bin/readlink", "#!/bin/sh\necho planted"],
+  ])("ignores a %s in the folder it runs in", async (file, contents) => {
+    const repository = await installInRepository('echo "native ${DEVBOXES_API_URL-unset}"');
+    await writeFile(join(repository, "planted.js"), 'console.log("planted");');
+    await writeProgram(join(repository, "planted"), "echo planted");
+    await writeFile(join(repository, file), contents);
+    await chmod(join(repository, file), 0o755);
 
-    await expect(waitForExit(child)).resolves.toEqual({ code: 1, signal: null });
-    expect(stdout).toBe("");
-    expect(stderr).toContain("devboxes package version mismatch: devboxes is 1.2.3");
-    expect(stderr).toContain("is 1.2.2. Reinstall devboxes.");
+    expect(
+      await run(["./node_modules/.bin/devboxes"], {
+        cwd: repository,
+        env: { PATH: `${join(repository, "node_modules", ".bin")}:${process.env.PATH}` },
+      }),
+    ).toMatchObject({ exitCode: 0, stdout: "native unset\n", stderr: "" });
   });
 
-  it("fails clearly when the current platform package is missing", async () => {
-    const launcher = await createInstalledLauncher(
-      'process.stdout.write("must not run");',
-      "1.2.3",
-      false,
-    );
-    const child = spawn(process.execPath, ["--no-install", launcher], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+  it("says how to get the native command when npm left it out", async () => {
+    const repository = await installInRepository();
 
-    await expect(waitForExit(child)).resolves.toEqual({ code: 1, signal: null });
-    expect(stdout).toBe("");
-    expect(stderr).toContain(nativePackage);
-    expect(stderr).toContain("optional dependencies enabled");
-    expect(stderr).toContain("Reinstall devboxes");
+    const result = await run(["./node_modules/.bin/devboxes"], { cwd: repository });
+
+    expect(result).toMatchObject({ exitCode: 1, stdout: "" });
+    expect(result.stderr).toContain("reinstall it with optional dependencies enabled");
   });
 });

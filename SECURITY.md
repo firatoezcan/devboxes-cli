@@ -59,8 +59,9 @@ container stopped.
   the Runner's disk, and go with it. Docker access permits inspection of
   container files and credentials. This does not protect against the host operator.
 
-The four-file npm package contains the launcher, manifest, README, and license;
-the optional native packages contain the compiled commands. The public source
+The four-file npm package contains a shell script that starts the compiled
+command, the manifest, README, and license; the native packages contain the
+compiled commands. The public source
 mirror exposes the CLI and runner implementation under MIT so it can be
 audited. Public source does not make locally stored credentials, organization
 data, or hosted secrets public.

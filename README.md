@@ -3,8 +3,9 @@
 The CLI discovers and invokes the application's API-owned commands. Its MCP
 server exposes the same discovery and invocation implementation to agents.
 
-The package launcher requires Bun 1.4.5 or later. Published native binaries
-include their runtime and do not require a separate JavaScript runtime.
+Published binaries include their runtime and need no separate JavaScript
+runtime. `npm install --global devboxes` installs one on macOS and Linux, WSL 2
+included, and `npm install --global @devboxes/cli-win32-x64` on Windows.
 
 ## Run from source
 
