@@ -1,5 +1,13 @@
 # devboxes
 
+## 0.25.0
+
+### Minor Changes
+
+- 9ab0c63: On macOS, Linux and WSL 2, `devboxes` from npm no longer needs Bun, and a `bunfig.toml` or `tsconfig.json` in the current folder can no longer change what it runs. Update it as usual.
+- If you installed `devboxes` from npm on Windows itself, run `npm uninstall --global devboxes` and then `npm install --global @devboxes/cli-win32-x64`. From this version on, npm refuses `devboxes` there.
+- `yarn devboxes` and `yarn dlx devboxes` no longer work in Yarn 2 and later. Run `npm install --global devboxes` and then `devboxes`.
+
 ## 0.24.1
 
 ### Patch Changes

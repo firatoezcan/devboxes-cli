@@ -1,5 +1,11 @@
 # @devboxes/cli-win32-x64
 
+## 0.25.0
+
+### Minor Changes
+
+- 9ab0c63: This package now has the `devboxes` command. If you have `devboxes` from npm, run `npm uninstall --global devboxes` before you install this package.
+
 ## 0.24.1
 
 No changes in this release.
