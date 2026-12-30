@@ -303,6 +303,43 @@ describe("devboxes runner listen", () => {
     ]);
   }, 60_000);
 
+  it.each([
+    ["fails too", true],
+    ["succeeds", false],
+  ])(
+    "drops a failed look's wait when something else wakes it first and that look %s",
+    async (_outcome, stillAway) => {
+      const looks: number[] = [];
+      using api = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) => {
+          if (!new URL(request.url).pathname.endsWith("/assignments"))
+            return Response.json({ task: null, executor: null });
+          looks.push(Date.now());
+          return looks.length === 1 || stillAway
+            ? Response.json(
+                { error: { code: "SERVICE_UNAVAILABLE", message: "The API is restarting." } },
+                { status: 503 },
+              )
+            : Response.json({ tasks: [] });
+        },
+      });
+      await using runner = await spawnListener(api.url.origin);
+      const looked = (times: number) =>
+        until(() => looks.length >= times || runner.listener.exitCode !== null);
+      await looked(1);
+      await Bun.sleep(1_000);
+      runner.wake();
+      await looked(2);
+      await Bun.sleep(10_000);
+
+      const [, second = 0] = looks;
+      expect(looks.filter((at) => at < second + 10_000)).toHaveLength(2);
+    },
+    30_000,
+  );
+
   it("reports and removes a container that finished before the stop, and lets go of the Runner without calling its Task running", async () => {
     const taskId = crypto.randomUUID();
     const calls: string[] = [];
