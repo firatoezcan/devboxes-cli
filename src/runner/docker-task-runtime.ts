@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, link, mkdir, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Duplex, Writable } from "node:stream";
-import { finished } from "node:stream/promises";
+import { finished, pipeline } from "node:stream/promises";
 
 import {
   type ClaudeCodeArtifact,
@@ -166,20 +166,24 @@ export class DockerOpencodeTaskRuntime {
         });
       if (!archive) return false;
       const entries = extract();
-      archive.pipe(entries);
       let holds = false;
-      for await (const entry of entries) {
-        const hash = createHash("sha512");
-        for await (const chunk of entry) hash.update(chunk);
-        const { name: path, type, mode = 0, uid, gid } = entry.header;
-        holds =
-          path === "claude" &&
-          type === "file" &&
-          (mode & 0o7777) === 0o500 &&
-          uid === containerClaudeCodeUid &&
-          gid === containerClaudeCodeUid &&
-          hash.digest("hex") === artifact.binarySha512;
-      }
+      await Promise.all([
+        pipeline(archive, entries),
+        (async () => {
+          for await (const entry of entries) {
+            const hash = createHash("sha512");
+            for await (const chunk of entry) hash.update(chunk);
+            const { name: path, type, mode = 0, uid, gid } = entry.header;
+            holds =
+              path === "claude" &&
+              type === "file" &&
+              (mode & 0o7777) === 0o500 &&
+              uid === containerClaudeCodeUid &&
+              gid === containerClaudeCodeUid &&
+              hash.digest("hex") === artifact.binarySha512;
+          }
+        })(),
+      ]);
       return holds;
     });
   }
@@ -357,7 +361,7 @@ export class DockerOpencodeTaskRuntime {
         AutoRemove: false,
         Init: true,
         CapDrop: ["ALL"],
-        CapAdd: ["DAC_OVERRIDE", "KILL", "SETGID", "SETUID"],
+        CapAdd: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"],
         SecurityOpt: ["no-new-privileges"],
         NanoCpus: Math.round(task.resources.cpus * 1e9),
         Memory: task.resources.memoryBytes,

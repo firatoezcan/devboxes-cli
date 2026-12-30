@@ -18,9 +18,11 @@ import {
   openInBrowser,
   parseResponse,
   readCommandInput,
+  readLocalFiles,
   refuseSecretInCommand,
   readCommandManual,
   unreadableAnswer,
+  withUploads,
   writeOutput,
 } from "./commands";
 import { loadCommandConnection, type LogIn } from "./connection";
@@ -216,6 +218,12 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
     .option(
       "--input <source>",
       "The input as JSON, @path to read it from a file, or - to read it from stdin. A command that takes a secret, such as a key or a token, reads its input only from a file or stdin.",
+    )
+    .option(
+      "--file <path>",
+      "Send a file from this computer with your message, for a command that takes `files`, such as chat.web-post. Repeat it for each file. devboxes uploads them first and adds them to --input's `files`.",
+      (path: string, paths: string[]) => [...paths, path],
+      [],
     );
   invoke.action(async (operationId: string) => {
     const options = invoke.optsWithGlobals<{
@@ -223,12 +231,14 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
       config?: string;
       json?: boolean;
       input?: string;
+      file: string[];
     }>();
     const connection = await loadCommandConnection(options, logIn);
     const description = await describeCommands(connection);
     const operation = advertisedCommand(description, operationId);
     if (options.input !== undefined) refuseSecretInCommand(operation, options.input);
     const given = options.input === undefined ? {} : await readCommandInput(options.input);
+    const localFiles = await readLocalFiles(operation, options.file);
     let result: Awaited<ReturnType<typeof invokeCommand>>;
     if (asksInTerminal(options.json)) {
       const context = { connection, description };
@@ -250,7 +260,10 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
           askRefusedFields: (refused, body) =>
             promptRefusedFields(context, operationId, refused, body),
         },
-        { command: operationId, input },
+        {
+          command: operationId,
+          input: await withUploads(connection, description, input, localFiles),
+        },
         async () => description,
       );
     } else {
@@ -262,7 +275,10 @@ export const addAccountCommands = (program: Command, logIn: LogIn) => {
         );
       result = await invokeCommand(
         connection,
-        { command: operationId, input: given },
+        {
+          command: operationId,
+          input: await withUploads(connection, description, given, localFiles),
+        },
         async () => description,
       );
     }

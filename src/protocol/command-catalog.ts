@@ -52,16 +52,27 @@ const sharedFields = {
   ),
 };
 
+const rowWords = {
+  doing: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
+  done: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
+};
+
 const contractFields = {
   does: Type.String({ pattern: "^[a-z][^\\n]*[^.\\n]$" }),
   row: Type.Optional(
     Type.Object(
       {
-        doing: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
-        done: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
-        unnamed: Type.String({ pattern: "^[A-Z][^\\n]*[^.\\s]$" }),
-        name: Type.String({ minLength: 1 }),
-        in: Type.Optional(Type.String({ minLength: 1 })),
+        ...rowWords,
+        named: Type.Optional(
+          Type.Object(
+            {
+              ...rowWords,
+              name: Type.String({ minLength: 1 }),
+              in: Type.Optional(Type.String({ minLength: 1 })),
+            },
+            { additionalProperties: false },
+          ),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -93,6 +104,7 @@ const elevationConditionSchema = Type.Union([
   Type.Literal("unused"),
   Type.Literal("own-server"),
   Type.Literal("approved-change"),
+  Type.Literal("chat-shares"),
 ]);
 
 export const commandContractSchema = Type.Union([

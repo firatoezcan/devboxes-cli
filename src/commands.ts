@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 import { betterFetch } from "@better-fetch/fetch";
 import {
   approvedHeldWrite,
@@ -565,6 +567,58 @@ export const invokeCommand = async (
     input = { ...input, organizationId: connection.organizationId };
   }
   return requestJson(connection, operation.path, input);
+};
+
+export const readLocalFiles = async (operation: CatalogCommand, paths: string[]) => {
+  if (paths.length > 0 && !commandInputSchema(operation)?.properties?.files)
+    throw new CommandError("INVALID_USAGE", `${operation.operationId} takes no --file.`);
+  return Promise.all(
+    paths.map(async (path) => {
+      const file = Bun.file(path);
+      if (!(await file.exists()))
+        throw new CommandError("FILE_NOT_FOUND", `There is no file at ${path}.`);
+      return {
+        name: basename(path),
+        content: Buffer.from(await file.arrayBuffer()).toString("base64"),
+      };
+    }),
+  );
+};
+
+const uploadedSchema = Type.Object({ id: Type.String() });
+
+const messageFilesSchema = Type.Object({
+  organizationId: Type.Optional(Type.String()),
+  files: Type.Optional(Type.Array(Type.String())),
+});
+
+export const withUploads = async (
+  connection: CommandConnection,
+  description: CommandDescription,
+  input: JsonValue,
+  files: Awaited<ReturnType<typeof readLocalFiles>>,
+): Promise<JsonValue> => {
+  if (files.length === 0 || !Value.Check(commandObjectInputSchema, input)) return input;
+  if (!Value.Check(messageFilesSchema, input))
+    throw new CommandError(
+      "INVALID_INPUT",
+      `The input is invalid: ${describeErrors(messageFilesSchema, input)}.`,
+    );
+  const ids: string[] = [];
+  for (const file of files) {
+    const { data } = await invokeCommand(
+      connection,
+      {
+        command: "chat.web-upload",
+        input: { ...(input.organizationId && { organizationId: input.organizationId }), ...file },
+      },
+      async () => description,
+    );
+    if (!Value.Check(uploadedSchema, data))
+      throw unreadableAnswer(`the upload of ${file.name}`, describeErrors(uploadedSchema, data));
+    ids.push(data.id);
+  }
+  return { ...input, files: [...(input.files ?? []), ...ids] };
 };
 
 export const commandTool = <Input extends TObject, Result>(

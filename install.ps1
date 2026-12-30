@@ -84,4 +84,3 @@ if (($env:PATH -split ";") -notcontains $InstallDir) {
   }
   Write-Host "  $pathLine"
 }
-Write-Host "Next: devboxes login"

@@ -26,6 +26,13 @@ export const reviewStatuses = [
 
 export type ReviewStatus = (typeof reviewStatuses)[number];
 
+export const reviewWaitingStatuses = [
+  "starting",
+  "reviewing",
+  "working",
+  "person_working",
+] as const satisfies readonly ReviewStatus[];
+
 export const reviewStepRoleLabels = {
   review: "Check by devboxes",
   work_turn: "Work on the pull request",

@@ -55,9 +55,9 @@ container stopped.
   mount, and its target is checked; `relay.json`, which only devboxes writes,
   may not. On Windows, where a file's mode and owner say nothing about its
   access, it leaves these checks to the files' access-control lists.
-- Native configuration and private daemon state use container memory-backed
-  filesystems. Docker access still permits inspection of container files and
-  credentials. These controls do not protect against the host operator.
+- Native configuration and private daemon state lie in the Task's container, on
+  the Runner's disk, and go with it. Docker access permits inspection of
+  container files and credentials. This does not protect against the host operator.
 
 The four-file npm package contains the launcher, manifest, README, and license;
 the optional native packages contain the compiled commands. The public source
