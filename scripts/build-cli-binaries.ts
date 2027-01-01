@@ -1,6 +1,7 @@
 import { chmod, mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
+import { writeProgramLicenses } from "@devboxes/licenses/program";
 import { $ } from "bun";
 
 const platformTargets = {
@@ -56,6 +57,9 @@ const shell = $.cwd(packageRoot);
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
 
+const entrypoint = join(packageRoot, "src/cli.ts");
+const licenses = await writeProgramLicenses(outdir, { entrypoints: [entrypoint] });
+
 for (const platform of platforms) {
   const target = platformTargets[platform];
   const filename = platform.startsWith("windows/") ? "devboxes.exe" : "devboxes";
@@ -66,7 +70,7 @@ for (const platform of platforms) {
       ? join(outdir, filename)
       : join(outdir, platform.replace("/", "-"), filename);
 
-  await shell`bun build --compile --sourcemap=external --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=${target} --define globalThis.DEVBOXES_DEFAULT_API_ORIGIN='"https://api.devboxes.ai"' --outfile ${outfile} src/cli.ts`;
+  await shell`bun build --compile --sourcemap=external --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=${target} --define globalThis.DEVBOXES_DEFAULT_API_ORIGIN='"https://api.devboxes.ai"' --entry-naming='[name].[ext]' --outfile ${outfile} ${entrypoint} ${licenses}`;
   if (!smoke && !platform.startsWith("windows/")) await chmod(outfile, 0o755);
 
   if (smoke) {

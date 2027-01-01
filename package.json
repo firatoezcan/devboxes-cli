@@ -21,6 +21,7 @@
   "dependencies": {
     "@better-fetch/fetch": "catalog:",
     "@clack/prompts": "^1.7.0",
+    "@devboxes/licenses": "workspace:*",
     "@devboxes/protocol": "workspace:*",
     "@firops/connections": "workspace:*",
     "@firops/devbox": "workspace:*",
