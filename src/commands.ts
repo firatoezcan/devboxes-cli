@@ -569,7 +569,7 @@ export const invokeCommand = async (
   return requestJson(connection, operation.path, input);
 };
 
-const mailAttachmentSchema = Type.Object({
+const attachedFileSchema = Type.Object({
   data: Type.Object({
     attachment: Type.Object({
       name: Type.Union([Type.String(), Type.Null()]),
@@ -580,10 +580,10 @@ const mailAttachmentSchema = Type.Object({
   }),
 });
 
-export const mailAttachment = <Response>(response: Response) => {
-  if (!Value.Check(mailAttachmentSchema, response)) return null;
+export const attachedFile = <Response>(response: Response) => {
+  if (!Value.Check(attachedFileSchema, response)) return null;
   const { content, ...file } = response.data.attachment;
-  return { response: { ...response, data: { attachment: file } }, file, content };
+  return { response: { ...response, data: { ...response.data, attachment: file } }, file, content };
 };
 
 export const readLocalFiles = async (operation: CatalogCommand, paths: string[]) => {

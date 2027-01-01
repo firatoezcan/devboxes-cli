@@ -9,7 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 import { cliVersion } from "./api";
-import { devboxesCommandTools, mailAttachment, type CommandConnection } from "./commands";
+import { devboxesCommandTools, attachedFile, type CommandConnection } from "./commands";
 
 const mcpResult = ({
   isError,
@@ -50,7 +50,7 @@ export const runDevboxesMcpServer = async (connect: () => Promise<CommandConnect
     if (params.name === describe.name) return mcpResult(await tools.describe.run(params.arguments));
     if (params.name === invoke.name) {
       const answer = await tools.invoke.run(params.arguments);
-      const attached = mailAttachment(answer.result);
+      const attached = attachedFile(answer.result);
       if (!attached) return mcpResult(answer);
       const { response, file, content } = attached;
       const described = mcpResult({ isError: false, result: response });
