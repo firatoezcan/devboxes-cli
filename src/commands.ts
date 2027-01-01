@@ -569,6 +569,23 @@ export const invokeCommand = async (
   return requestJson(connection, operation.path, input);
 };
 
+const mailAttachmentSchema = Type.Object({
+  data: Type.Object({
+    attachment: Type.Object({
+      name: Type.Union([Type.String(), Type.Null()]),
+      mimeType: Type.String(),
+      size: Type.Integer(),
+      content: Type.String(),
+    }),
+  }),
+});
+
+export const mailAttachment = <Response>(response: Response) => {
+  if (!Value.Check(mailAttachmentSchema, response)) return null;
+  const { content, ...file } = response.data.attachment;
+  return { response: { ...response, data: { attachment: file } }, file, content };
+};
+
 export const readLocalFiles = async (operation: CatalogCommand, paths: string[]) => {
   if (paths.length > 0 && !commandInputSchema(operation)?.properties?.files)
     throw new CommandError("INVALID_USAGE", `${operation.operationId} takes no --file.`);

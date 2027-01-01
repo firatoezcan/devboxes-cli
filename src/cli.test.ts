@@ -696,6 +696,52 @@ describe("devboxes mcp", () => {
     expect(invoked).toEqual(["/api/commands/sessions/inspect"]);
   });
 
+  it("hands over a mail's attachment as a file, beside an answer that names it without its content", async () => {
+    const content = Buffer.from("%PDF-1.4").toString("base64");
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) =>
+        new URL(request.url).pathname === "/api/openapi/json"
+          ? Response.json(
+              catalog({
+                operationId: "mail.read",
+                summary: "Read a person's mail",
+                "x-devboxes": {
+                  effect: "read",
+                  roles: everyRole,
+                  authority: "Organization member",
+                },
+              }),
+            )
+          : Response.json({
+              attachment: { name: "bill 1.pdf", mimeType: "application/pdf", size: 8, content },
+            }),
+    });
+    await using client = await mcpClient({
+      DEVBOXES_API_URL: api.url.origin,
+      DEVBOXES_TOKEN: "scoped",
+    });
+
+    const read = await client.callTool({
+      name: "devboxes_invoke",
+      arguments: { command: "mail.read", input: {} },
+    });
+
+    expect(read.content).toEqual([
+      { type: "text", text: expect.stringContaining("bill 1.pdf") },
+      {
+        type: "resource",
+        resource: {
+          uri: "attachment:///bill%201.pdf",
+          mimeType: "application/pdf",
+          blob: content,
+        },
+      },
+    ]);
+    expect(JSON.stringify(read.structuredContent)).not.toContain(content);
+  });
+
   it("describes a command with the manual the API serves, short by default and full with detail full", async () => {
     const manual = (detail: string | null) => ({
       openapi: "3.1.0",
