@@ -116,6 +116,12 @@ boundaries, not compatibility guarantees for retired protocols.
   Review's check and of its work turns reach a Run without `nodes`.
   The executor names those steps to the agent and refuses the call outside them
   before it reaches the API.
+- `apps/firops-api/src/execution/logins.ts` owns the callbacks for signing in to
+  websites: `/login-token` gives the login token once for each attempt, `/logins`
+  lists the logins that the Run's Blueprint names, and `/login` answers the
+  values of one. `/login` takes the Task's credential and the login token
+  together, the token in the header `devboxes-login`, which the relay passes on.
+  `execution/login-token.ts` signs and checks it.
 - `apps/firops-api/src/execution/tool-cache.ts` owns the tool cache callbacks:
   `/tool-cache`, `/tool-cache-upload` and `/tool-cache-ack`.
   `apps/elysia-opencode/src/executor/execution.ts` restores and saves the
@@ -208,6 +214,11 @@ own actor or container, so the agent can reach the executor and Claude Code of
 its own Task through it, and what they hold: stand-ins in a managed actor, and
 the Organization's real model credential on a Runner
 (DEC-agent-changes-system-with-a-reason).
+
+Through that launcher the executor also starts the agent's browser, at the first
+call of `devboxes_browser`. The browser and the program that drives it run as
+uid 1005 (`containerBrowserUid`), so a page can't open the executor's files
+(DEC-agents-browser-is-a-tool).
 
 Bootstrap also puts a `docker` script on the agent's PATH in a managed actor
 (`apps/elysia-opencode/src/executor/docker-build.ts`). Its `docker build` runs
