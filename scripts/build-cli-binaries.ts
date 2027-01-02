@@ -1,7 +1,7 @@
 import { chmod, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { buildProgram } from "@devboxes/licenses/program";
+import { buildProgram } from "../src/licenses/program";
 
 const platformTargets = {
   "linux/amd64": "bun-linux-x64-baseline",

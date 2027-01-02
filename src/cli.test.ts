@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { JsonValue } from "@devboxes/protocol/json";
+import type { JsonValue } from "./protocol/json";
 
 import { apiOrigin } from "./commands";
 import {

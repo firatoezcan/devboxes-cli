@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { embeddedLicenses } from "@devboxes/licenses/embedded";
+import { embeddedLicenses } from "./licenses/embedded";
 import { Command } from "commander";
 
 import { cliVersion, defaultApiOrigin } from "./api";
