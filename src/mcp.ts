@@ -9,7 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 import { cliVersion } from "./api";
-import { devboxesCommandTools, type CommandConnection } from "./commands";
+import { devboxesCommandTools, attachedFile, type CommandConnection } from "./commands";
 
 const mcpResult = ({
   isError,
@@ -48,7 +48,27 @@ export const runDevboxesMcpServer = async (connect: () => Promise<CommandConnect
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const tools = devboxesCommandTools(await connect());
     if (params.name === describe.name) return mcpResult(await tools.describe.run(params.arguments));
-    if (params.name === invoke.name) return mcpResult(await tools.invoke.run(params.arguments));
+    if (params.name === invoke.name) {
+      const answer = await tools.invoke.run(params.arguments);
+      const attached = attachedFile(answer.result);
+      if (!attached) return mcpResult(answer);
+      const { response, file, content } = attached;
+      const described = mcpResult({ isError: false, result: response });
+      return {
+        ...described,
+        content: [
+          ...described.content,
+          {
+            type: "resource",
+            resource: {
+              uri: `attachment:///${encodeURIComponent(file.name ?? "file")}`,
+              mimeType: file.mimeType,
+              blob: content,
+            },
+          },
+        ],
+      };
+    }
     throw new McpError(ErrorCode.InvalidParams, `Tool ${params.name} not found`);
   });
 

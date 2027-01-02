@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, link, mkdir, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { Duplex, Writable } from "node:stream";
+import { Duplex, type Readable, Writable } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 
 import {
@@ -18,11 +18,14 @@ import {
 } from "../protocol/task-runtime";
 import Docker from "dockerode";
 import { extract, pack } from "tar-stream";
+import Type from "typebox";
+import Value from "typebox/value";
 
 import { claudeCodeArchive, stageExecutorArtifact } from "./executor-artifact";
 
 type NativeTaskLaunch = {
   id: string;
+  projectId: string;
   apiBaseUrl: string;
   image: string;
   platform: "linux/amd64" | "linux/arm64";
@@ -43,15 +46,31 @@ export const followDockerProgress = (
   docker: Docker,
   stream: NodeJS.ReadableStream,
   operation: string,
+  onProgress?: (progress: { status?: string }) => void,
 ) =>
   new Promise<void>((resolve, reject) =>
-    docker.modem.followProgress(stream, (error, output: { error?: string }[]) => {
-      const reported = output.find((event) => event.error)?.error;
-      if (error || reported)
-        reject(new Error(`${operation} failed: ${error?.message ?? reported}`, { cause: error }));
-      else resolve();
-    }),
+    docker.modem.followProgress(
+      stream,
+      (error, output: { error?: string }[]) => {
+        const reported = output.find((event) => event.error)?.error;
+        if (error || reported)
+          reject(new Error(`${operation} failed: ${error?.message ?? reported}`, { cause: error }));
+        else resolve();
+      },
+      onProgress,
+    ),
   );
+
+const workspaceRepository = "devboxes-workspace";
+const DockerDiskUsage = Type.Object({
+  ImageUsage: Type.Optional(Type.Object({ TotalSize: Type.Optional(Type.Number()) })),
+  LayersSize: Type.Optional(Type.Number()),
+});
+const workspaceName = (
+  runnerId: string,
+  { projectId, image }: { projectId: string; image: string },
+) =>
+  `${workspaceRepository}:${runnerId}-${projectId}-${createHash("sha256").update(image).digest("hex").slice(0, 16)}`;
 
 const taskLabels = (taskId: string, runnerId: string) => ({
   "devboxes.task": taskId,
@@ -84,6 +103,8 @@ export class DockerOpencodeTaskRuntime {
   readonly docker: Docker;
   readonly #claudeCodeFills = new Map<string, Promise<string>>();
   #executorStaging: Promise<unknown> = Promise.resolve();
+  #download: Readable | null = null;
+  #stopped = false;
 
   constructor(readonly options: { socketPath: string; stateDirectory: string }) {
     this.docker = new Docker({ socketPath: options.socketPath });
@@ -316,6 +337,107 @@ export class DockerOpencodeTaskRuntime {
     });
   }
 
+  stopDownloading() {
+    this.#stopped = true;
+    this.#download?.destroy(new Error("The Runner was stopped."));
+  }
+
+  async #workspaceIsHere(name: string) {
+    return this.docker
+      .getImage(name)
+      .inspect()
+      .then(
+        () => true,
+        (error) => {
+          if (error.statusCode === 404) return false;
+          throw error;
+        },
+      );
+  }
+
+  async #workspace(
+    task: Pick<NativeTaskLaunch, "id" | "projectId" | "image" | "platform">,
+    runnerId: string,
+  ): Promise<string> {
+    const { id, image, platform } = task;
+    const name = workspaceName(runnerId, task);
+    if (await this.#workspaceIsHere(name)) return name;
+    const wasHere = await this.#workspaceIsHere(image);
+    let begunAt: number | undefined;
+    try {
+      const download = (await this.docker.pull(image, { platform })) as Readable;
+      this.#download = download;
+      if (this.#stopped) this.stopDownloading();
+      await followDockerProgress(this.docker, download, `Pulling ${image}`, ({ status }) => {
+        if (status !== "Pulling fs layer" || begunAt !== undefined) return;
+        begunAt = Date.now();
+        console.info(`Downloading the workspace of Task ${id}.`);
+      });
+      await this.docker
+        .getImage(image)
+        .tag({ repo: workspaceRepository, tag: name.slice(workspaceRepository.length + 1) });
+    } catch (error) {
+      if ((error as Error).message.includes("No such image"))
+        return this.#workspace(task, runnerId);
+      throw error;
+    }
+    if (begunAt !== undefined)
+      console.info(
+        `Downloaded the workspace of Task ${id} in ${Math.ceil((Date.now() - begunAt) / 1_000)} s.`,
+      );
+    if (!wasHere) await this.#removeImageName(image);
+    return name;
+  }
+
+  async #removeImageName(name: string): Promise<{ imageGone: boolean }> {
+    return this.docker
+      .getImage(name)
+      .remove()
+      .then(
+        (removed: Partial<Docker.ImageRemoveInfo>[]) => ({
+          imageGone: removed.some(({ Deleted }) => Deleted !== undefined),
+        }),
+        (error) => {
+          if (error.statusCode === 404 || error.statusCode === 409) return { imageGone: false };
+          throw error;
+        },
+      );
+  }
+
+  async #imagesSize() {
+    const answer = await new Promise((resolve, reject) =>
+      this.docker.modem.dial(
+        {
+          path: "/system/df?",
+          method: "GET",
+          options: { type: "image" },
+          statusCodes: { 200: true, 500: "Docker couldn't read its disk usage" },
+        },
+        (error, usage) => (error ? reject(error) : resolve(usage)),
+      ),
+    );
+    const usage = Value.Parse(DockerDiskUsage, answer);
+    return usage.ImageUsage?.TotalSize ?? usage.LayersSize ?? 0;
+  }
+
+  async removeWorkspaces(runnerId: string, used?: { projectId: string; image: string }) {
+    const own = `${workspaceRepository}:${runnerId}-${used ? `${used.projectId}-` : ""}`;
+    const images = await this.docker.listImages({
+      filters: { reference: [workspaceRepository] },
+    });
+    const old = images
+      .flatMap(({ RepoTags }) => RepoTags ?? [])
+      .filter((name) => name.startsWith(own) && !(used && name === workspaceName(runnerId, used)));
+    if (old.length === 0) return;
+    const before = await this.#imagesSize().catch(() => NaN);
+    let imageGone = false;
+    for (const name of old) imageGone = (await this.#removeImageName(name)).imageGone || imageGone;
+    if (!imageGone) return;
+    const freed = before - (await this.#imagesSize().catch(() => NaN));
+    const room = freed < 1e9 ? `${Math.ceil(freed / 1e6)} MB` : `${(freed / 1e9).toFixed(1)} GB`;
+    console.info(`Removed old workspaces${freed > 0 ? ` and freed ${room}` : ""}.`);
+  }
+
   async create(task: NativeTaskLaunch, runnerId: string): Promise<Docker.Container> {
     const existing = await this.taskContainer(task.id, runnerId);
     if (existing) return this.docker.getContainer(existing.Id);
@@ -324,13 +446,9 @@ export class DockerOpencodeTaskRuntime {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const binary = join(directory, "devboxes-executor");
     await this.stageExecutor(task.daemon, binary);
-    await followDockerProgress(
-      this.docker,
-      await this.docker.pull(task.image, { platform: task.platform }),
-      `Pulling ${task.image}`,
-    );
+    const workspace = await this.#workspace(task, runnerId);
     const claudeCode =
-      task.claudeCode && (await this.claudeCodeVolume(task.claudeCode, task.image, task.platform));
+      task.claudeCode && (await this.claudeCodeVolume(task.claudeCode, workspace, task.platform));
     const environment = {
       ...executorEnvironment({
         id: task.id,
@@ -345,7 +463,7 @@ export class DockerOpencodeTaskRuntime {
     }));
     const container = await this.docker.createContainer({
       name,
-      Image: task.image,
+      Image: workspace,
       platform: task.platform,
       User: `${containerDaemonUid}:${containerSharedGid}`,
       WorkingDir: containerWorkspace,

@@ -12,6 +12,14 @@ import type { JsonValue } from "../protocol/json";
 
 export const redactedSecret = "[redacted]";
 
+const htmlForms = new Map([
+  ["&", ["&amp;"]],
+  ["<", ["&lt;"]],
+  [">", ["&gt;"]],
+  ['"', ["&quot;", "&#34;"]],
+  ["'", ["&#39;", "&#x27;", "&apos;"]],
+]);
+
 const segmentForms = (secret: string): Writing =>
   Array.from(new Intl.Segmenter().segment(secret), ({ segment }) => [
     ...[
@@ -19,6 +27,7 @@ const segmentForms = (secret: string): Writing =>
         segment,
         JSON.stringify(segment).slice(1, -1),
         ...(segment === " " ? ["+"] : []),
+        ...(htmlForms.get(segment) ?? []),
       ]),
     ].map((form) => ({ form, caseless: false })),
     ...(/^[\w.-]$/.test(segment)

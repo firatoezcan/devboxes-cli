@@ -1,5 +1,18 @@
 # devboxes
 
+## 0.26.0
+
+### Patch Changes
+
+- d486388: If your Runner's disk kept filling up: `devboxes runner listen` kept every workspace it ever downloaded, and every update added several hundred MB. Now it removes a Project's old workspace once a Task has started from the new one, and says so, with the room that freed if Docker tells it. [The guide on Runners](https://docs.devboxes.ai/guides/runners) has one command that clears the old ones from before.
+- d2953ef: With `devboxes mcp`, your agent gets a PDF or picture from a mail or a conversation as a file. Before, it got it as a long block of text.
+- 5129d97: `devboxes runner listen` says when it downloads the workspace of a Task, and when it's there, with the time it took. Before, it said nothing between "online" and "Started Task".
+- Ctrl+C in `devboxes runner listen` stops the download of a workspace right away. Before, it waited until the download was done.
+
+### Minor Changes
+
+- ca12cd4: `devboxes licenses` prints the software that the CLI contains, with the license files and notices it brings.
+
 ## 0.25.0
 
 ### Minor Changes

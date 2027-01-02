@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -20,7 +21,14 @@ describe("devboxes runner listen", () => {
   const fixtureRunnerId = "runner-fixture";
   const containerChanges: string[] = [];
   const vanishing = new Set<string>();
+  const workspaces: string[] = [];
+  const imageRemovals: string[] = [];
+  let removalFails = false;
+  let imagesSize: Record<"before" | "after", () => Response>;
+  type RemovalAnswer = { Untagged?: string; Deleted?: string }[];
+  let removalAnswer: RemovalAnswer;
   let imagePulls = 0;
+  let stalledPull: ReturnType<typeof Promise.withResolvers<void>> | null = null;
   // @ts-expect-error
   const docker = Bun.serve({
     unix: join(fixtureDirectory, "docker.sock"),
@@ -67,7 +75,33 @@ describe("devboxes runner listen", () => {
         return Response.json({ IPAM: { Config: [{ Gateway: engine.gateway }] } });
       if (/\/containers\/[^/]+\/json$/.test(pathname))
         return Response.json({ message: "No such container" }, { status: 404 });
-      if (pathname.endsWith("/images/create")) imagePulls += 1;
+      if (pathname.endsWith("/system/df"))
+        return (imageRemovals.length === 0 ? imagesSize.before : imagesSize.after)();
+      if (pathname.endsWith("/images/json"))
+        return Response.json(workspaces.map((name) => ({ Id: name, RepoTags: [name] })));
+      if (pathname.includes("/images/") && request.method === "DELETE") {
+        imageRemovals.push(decodeURIComponent(pathname.split("/images/")[1]!));
+        return removalFails
+          ? Response.json({ message: "The disk can't be written." }, { status: 500 })
+          : Response.json(removalAnswer);
+      }
+      if (/\/images\/.+\/json$/.test(pathname))
+        return Response.json({ message: "No such image" }, { status: 404 });
+      if (pathname.endsWith("/images/create")) {
+        imagePulls += 1;
+        if (stalledPull) {
+          const stalled = stalledPull;
+          return new Response(
+            new ReadableStream({
+              start: (controller) =>
+                controller.enqueue(
+                  new TextEncoder().encode('{"status":"Pulling fs layer","id":"a"}\n'),
+                ),
+              cancel: () => stalled.resolve(),
+            }),
+          );
+        }
+      }
       return Response.json({ message: `Unexpected ${pathname}` }, { status: 500 });
     },
   });
@@ -100,6 +134,7 @@ describe("devboxes runner listen", () => {
   ) => {
     await writeFile(runnerTokenFile, "devboxes_runner_fixture\n", { mode: 0o600 });
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    let refusal: Response | null = null;
     const front = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -107,7 +142,7 @@ describe("devboxes runner listen", () => {
       fetch: async (request) => {
         const url = new URL(request.url);
         if (url.pathname === "/api/internal/execution/runners/identify")
-          return Response.json({ id: fixtureRunnerId, ...identity });
+          return refusal?.clone() ?? Response.json({ id: fixtureRunnerId, ...identity });
         if (url.pathname === "/api/internal/execution/runners/events") {
           if (refuseEvents) return refuseEvents();
           let opened: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -125,12 +160,14 @@ describe("devboxes runner listen", () => {
             { headers: { "content-type": "text/event-stream" } },
           );
         }
-        return fetch(new URL(`${url.pathname}${url.search}`, origin), {
+        const answer = await fetch(new URL(`${url.pathname}${url.search}`, origin), {
           method: request.method,
           headers: request.headers,
           body: request.method === "GET" ? undefined : await request.arrayBuffer(),
           redirect: "manual",
         });
+        if (answer.status === 401 || answer.status === 403) refusal = answer.clone();
+        return answer;
       },
     });
     const listener = Bun.spawn(
@@ -599,6 +636,7 @@ describe("devboxes runner listen", () => {
                 image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
                 platform: "linux/amd64",
                 machineSize: "medium",
+                projectId: "cli-project",
                 toolCache: { organizationId: "cli-test", paths: [] },
                 daemon: executor,
                 claudeCode: null,
@@ -677,6 +715,7 @@ describe("devboxes runner listen", () => {
                   image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
                   platform: "linux/amd64",
                   machineSize: "medium",
+                  projectId: "cli-project",
                   toolCache: { organizationId: "cli-test", paths: [] },
                   daemon,
                   claudeCode: null,
@@ -720,6 +759,7 @@ describe("devboxes runner listen", () => {
               image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
               platform: "linux/amd64",
               machineSize: "medium",
+              projectId: "cli-project",
               toolCache: { organizationId: "cli-test", paths: [] },
               daemon: executor,
               claudeCode: null,
@@ -1042,6 +1082,7 @@ describe("devboxes runner listen", () => {
                     image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
                     platform: task.platform,
                     machineSize: task.machineSize,
+                    projectId: "cli-project",
                     toolCache: { organizationId: "cli-test", paths: [] },
                     daemon: executor,
                     claudeCode: null,
@@ -1097,6 +1138,7 @@ describe("devboxes runner listen", () => {
               image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
               platform: "linux/amd64",
               machineSize: "medium",
+              projectId: "cli-project",
               toolCache: { organizationId: "cli-test", paths: [] },
               daemon: executor,
               claudeCode: null,
@@ -1172,6 +1214,180 @@ describe("devboxes runner listen", () => {
     ]);
   }, 60_000);
 
+  const claimRefusal = (status: number, code: string) => () =>
+    Response.json({ error: { code, message: "Refused." } }, { status });
+  const ownOld = `devboxes-workspace:${fixtureRunnerId}-a-project-old`;
+
+  const size = (TotalSize: number) => () => Response.json({ ImageUsage: { TotalSize } });
+  const noneLeft = () => Response.json({ ImageUsage: { TotalCount: 0 } });
+  const sizeBeforeApi152 = (LayersSize: number) => () => Response.json({ LayersSize });
+  const sizeRefused = () =>
+    Response.json(
+      { message: "failed to calculate image disk usage: NotFound: snapshot a-init-key" },
+      { status: 404 },
+    );
+  const onlyUnnamed: RemovalAnswer = [{ Untagged: ownOld }];
+  const gone: RemovalAnswer = [...onlyUnnamed, { Deleted: "sha256:old" }];
+
+  it.each([
+    {
+      when: "it was removed from devboxes",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      removed: [ownOld],
+      says: "Removed old workspaces and freed 1.4 GB.",
+    },
+    {
+      when: "it was removed from devboxes, and Docker is older than API 1.52",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: sizeBeforeApi152(3e9), after: sizeBeforeApi152(2.6e9) },
+      removed: [ownOld],
+      says: "Removed old workspaces and freed 400 MB.",
+    },
+    {
+      when: "it was removed from devboxes, and Docker refuses the images' size before",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: sizeRefused, after: size(3e9) },
+      removed: [ownOld],
+      says: "Removed old workspaces.",
+    },
+    {
+      when: "it was removed from devboxes, and Docker refuses the images' size afterwards",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: size(3e9), after: sizeRefused },
+      removed: [ownOld],
+      says: "Removed old workspaces.",
+    },
+    {
+      when: "it was removed from devboxes, and somebody downloads more meanwhile",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: size(3e9), after: size(4e9) },
+      removed: [ownOld],
+      says: "Removed old workspaces.",
+    },
+    {
+      when: "it was removed from devboxes, and the image has another name",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      answer: onlyUnnamed,
+      removed: [ownOld],
+      says: null,
+    },
+    {
+      when: "it was removed from devboxes, and Docker can't remove them",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      fails: true,
+      removed: [ownOld],
+      says: null,
+    },
+    {
+      when: "its key isn't accepted",
+      refusal: claimRefusal(401, "RUNNER_TOKEN_REVOKED"),
+      removed: [],
+      says: null,
+    },
+    {
+      when: "its account lost the right",
+      refusal: claimRefusal(403, "SETUP_AUTHORITY_REVOKED"),
+      removed: [],
+      says: null,
+    },
+  ])(
+    "removes these of its workspaces when it ends because $when: $removed",
+    async ({
+      refusal,
+      fails = false,
+      sizes = { before: size(1.4e9), after: noneLeft },
+      answer = gone,
+      removed,
+      says,
+    }) => {
+      removalFails = fails;
+      imagesSize = sizes;
+      removalAnswer = answer;
+      workspaces.push(ownOld, "devboxes-workspace:another-runner-old", "somebodys-own:1");
+      imageRemovals.length = 0;
+      let claims = 0;
+      using api = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) => {
+          if (new URL(request.url).pathname.endsWith("/assignments"))
+            return Response.json({ tasks: [] });
+          claims += 1;
+          return claims === 1 ? Response.json({ task: null, executor: null }) : refusal();
+        },
+      });
+      await using runner = await spawnListener(api.url.origin);
+      await until(() => claims > 0 || runner.listener.exitCode !== null);
+      runner.wake();
+      await runner.listener.exited;
+      await runner[Symbol.asyncDispose]();
+      workspaces.length = 0;
+
+      expect(new Set(imageRemovals)).toEqual(new Set<string>(removed));
+      expect(/Removed old workspaces.*/.exec(runner.output.stdout)?.[0] ?? null).toBe(says);
+      expect(runner.output.stderr).not.toContain("disk");
+    },
+    60_000,
+  );
+
+  it("stops the download of a workspace when it's stopped, and reports no failed start", async () => {
+    const executorBytes = "#!/bin/sh\nexit 0\n";
+    const requests: string[] = [];
+    using api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const path = new URL(request.url).pathname.split("/").at(-1)!;
+        if (path === "executor") return new Response(executorBytes);
+        requests.push(path);
+        if (path === "assignments") return Response.json({ tasks: [] });
+        if (path === "release") return Response.json({ released: true });
+        const executor = {
+          sha256: createHash("sha256").update(executorBytes).digest("hex"),
+          version: "test",
+          url: `${new URL(request.url).origin}/executor`,
+        };
+        return Response.json({
+          executor,
+          task: {
+            id: crypto.randomUUID(),
+            executorId: null,
+            containerId: null,
+            status: "queued",
+            image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
+            platform: "linux/amd64",
+            machineSize: "medium",
+            projectId: "cli-project",
+            toolCache: { organizationId: "cli-test", paths: [] },
+            daemon: executor,
+            claudeCode: null,
+            traceparent: `00-${"1".repeat(32)}-${"2".repeat(16)}-01`,
+          },
+        });
+      },
+    });
+    stalledPull = Promise.withResolvers<void>();
+    try {
+      await using runner = await spawnListener(api.url.origin);
+      await until(
+        () =>
+          runner.output.stdout.includes("Downloading the workspace") ||
+          runner.listener.exitCode !== null,
+      );
+      const stopping = performance.now();
+      runner.listener.kill("SIGINT");
+
+      expect(await runner.listener.exited).toBe(0);
+      expect(performance.now() - stopping).toBeLessThan(2_000);
+      await stalledPull.promise;
+      expect(requests).not.toContain("reconcile");
+      expect(requests.at(-1)).toBe("release");
+      expect(runner.output.stdout).not.toContain("Downloaded");
+    } finally {
+      stalledPull = null;
+    }
+  }, 60_000);
+
   it("tries a failed executor download again on a later claim", async () => {
     const taskId = crypto.randomUUID();
     const executorBytes = "#!/bin/sh\nexit 0\n";
@@ -1207,6 +1423,7 @@ describe("devboxes runner listen", () => {
               image: `registry.devboxes.test/workspace@sha256:${"a".repeat(64)}`,
               platform: "linux/amd64",
               machineSize: "medium",
+              projectId: "cli-project",
               toolCache: { organizationId: "cli-test", paths: [] },
               daemon: executor,
               claudeCode: null,

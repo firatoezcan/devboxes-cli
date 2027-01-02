@@ -113,7 +113,7 @@ export const runReviewLine = (
     case "merged":
       return "Merged";
     case "closed":
-      return "Pull request closed";
+      return "The Review ended when the pull request closed";
     case "passed":
       return checked;
     case "handed_off":

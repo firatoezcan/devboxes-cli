@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 
+import { embeddedLicenses } from "./licenses/embedded";
 import { Command } from "commander";
 
 import { cliVersion, defaultApiOrigin } from "./api";
 import { addAuthenticationCommands } from "./auth";
-import { CommandError } from "./commands";
+import { CommandError, writeOutput } from "./commands";
 import type { LogIn } from "./connection";
 import { addAccountCommands } from "./devboxes";
 import { addRunnerCommands } from "./runner/runner";
@@ -54,6 +55,15 @@ export const createDevboxesCommand = () => {
   addRunnerCommands(program, logInAgain);
   addAccountCommands(program, logInAgain);
   addAuthenticationCommands(program);
+  program
+    .command("licenses")
+    .description("Print the licenses of the software that this program contains.")
+    .action(async () => {
+      const licenses = await embeddedLicenses();
+      await writeOutput(
+        program.opts<{ json?: boolean }>().json ? `${JSON.stringify({ licenses })}\n` : licenses,
+      );
+    });
   return program;
 };
 

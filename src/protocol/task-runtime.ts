@@ -6,6 +6,7 @@ export const containerAgentUid = 1001;
 export const containerSharedGid = 1000;
 export const containerExecutorUid = 1004;
 export const containerClaudeCodeUid = 1002;
+export const containerBrowserUid = 1005;
 export const containerCaBundle = "/etc/ssl/certs/ca-certificates.crt";
 export const containerJavaTrustStore = "/etc/ssl/certs/java/cacerts";
 export const containerDaemonPrivateDir = "/run/devboxes/daemon";

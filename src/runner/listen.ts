@@ -253,12 +253,17 @@ export const listen = async (options: {
   };
   const interrupt = () => {
     stopping = true;
+    runtime.stopDownloading();
     wake();
   };
   let prefetched: string | null = null;
   let identified: Static<typeof runnerAnswers.identify> | null = null;
   const identity = async () => (identified ??= await api("identify", {}));
   const runnerId = async () => (await identity()).id;
+  const removeWorkspaces = (used?: { projectId: string; image: string }) =>
+    runnerId()
+      .then((id) => runtime.removeWorkspaces(id, used))
+      .catch(() => undefined);
   const relayToken = (taskId: string) =>
     new SignJWT().setProtectedHeader({ alg: "HS256" }).setSubject(taskId).sign(relayKey);
   const startCreated = async (
@@ -323,6 +328,7 @@ export const listen = async (options: {
         await runnerId(),
       );
       await startCreated(task, await container.inspect());
+      await removeWorkspaces(task);
     } else if (existing.State.Status === "created") {
       await startCreated(task, existing);
     }
@@ -509,6 +515,11 @@ export const listen = async (options: {
       throw error;
     }
   };
+  const wasRemoved = () =>
+    api("identify", {}).then(
+      () => false,
+      (error) => error instanceof CommandError && error.code === "RUNNER_REMOVED",
+    );
   const backoff = (failures: number) =>
     Math.min(60_000, 5_000 * 2 ** failures) * (0.5 + Math.random() / 2);
   const readEvents = async () => {
@@ -594,6 +605,7 @@ export const listen = async (options: {
     }
   } finally {
     await Promise.all(starting.values());
+    if (!stopping && (await wasRemoved())) await removeWorkspaces();
     await relay.stop();
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);

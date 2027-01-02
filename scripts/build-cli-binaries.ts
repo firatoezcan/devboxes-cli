@@ -1,7 +1,7 @@
-import { chmod, mkdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, rm, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
-import { $ } from "bun";
+import { buildProgram } from "../src/licenses/program";
 
 const platformTargets = {
   "linux/amd64": "bun-linux-x64-baseline",
@@ -50,11 +50,9 @@ for (const platform of platforms) {
 }
 
 const packageRoot = join(import.meta.dir, "..");
-const outdir = join(packageRoot, "dist");
-const shell = $.cwd(packageRoot);
+const outdir = resolve(argValue("--output-root") ?? join(packageRoot, "dist"));
 
 await rm(outdir, { recursive: true, force: true });
-await mkdir(outdir, { recursive: true });
 
 for (const platform of platforms) {
   const target = platformTargets[platform];
@@ -66,7 +64,12 @@ for (const platform of platforms) {
       ? join(outdir, filename)
       : join(outdir, platform.replace("/", "-"), filename);
 
-  await shell`bun build --compile --sourcemap=external --no-compile-autoload-dotenv --no-compile-autoload-bunfig --target=${target} --define globalThis.DEVBOXES_DEFAULT_API_ORIGIN='"https://api.devboxes.ai"' --outfile ${outfile} src/cli.ts`;
+  await buildProgram({
+    entrypoints: [join(import.meta.dir, "../src/cli.ts")],
+    compile: { outfile, target, autoloadDotenv: false, autoloadBunfig: false },
+    sourcemap: "external",
+    define: { "globalThis.DEVBOXES_DEFAULT_API_ORIGIN": '"https://api.devboxes.ai"' },
+  });
   if (!smoke && !platform.startsWith("windows/")) await chmod(outfile, 0o755);
 
   if (smoke) {

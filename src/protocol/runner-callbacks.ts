@@ -20,6 +20,7 @@ export const RunnerClaimSchema = Type.Object({
   task: Type.Union([
     Type.Object({
       ...AssignedTaskSchema.properties,
+      projectId: Type.String(),
       image: Type.String(),
       platform: Type.String(),
       machineSize: Type.String(),

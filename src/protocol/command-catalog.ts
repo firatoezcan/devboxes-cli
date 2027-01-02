@@ -80,6 +80,13 @@ const contractFields = {
   roles: Type.Immutable(Type.Array(Type.Enum(organizationRoles), { uniqueItems: true })),
   lifecycle: Type.Optional(Type.Literal("any")),
   crossProject: Type.Optional(Type.Literal("referable")),
+  seenIn: Type.Optional(
+    Type.String({
+      pattern: "^[^\\n]*[^.\\s]$",
+      description:
+        "Where a member finds the same in the web app. Chat says it when the Organization's Chat policy withholds the command.",
+    }),
+  ),
   ...sharedFields,
 };
 
@@ -103,9 +110,12 @@ const elevationConditionSchema = Type.Union([
   Type.Literal("more-than-models"),
   Type.Literal("unused"),
   Type.Literal("own-server"),
+  Type.Literal("links-account"),
   Type.Literal("approved-change"),
   Type.Literal("chat-shares"),
 ]);
+
+export type ElevationCondition = Static<typeof elevationConditionSchema>;
 
 export const commandContractSchema = Type.Union([
   Type.Object({ effect: Type.Literal("read"), ...contractFields }, { additionalProperties: false }),
@@ -127,6 +137,7 @@ export const commandContractSchema = Type.Union([
       approvedByMessage: Type.Optional(Type.Literal(true)),
       postsAtOnce: Type.Optional(Type.Literal(true)),
       chatOwnRequests: Type.Optional(Type.Literal(true)),
+      direct: Type.Optional(Type.Literal(true)),
       ...contractFields,
     },
     { additionalProperties: false },
@@ -345,7 +356,7 @@ export const servedDocument = (
     };
     const contract = operation["x-devboxes"];
     if (!Value.Check(commandContractSchema, contract)) return referred;
-    const { does: _does, row: _row, ...servedContract } = contract;
+    const { does: _does, row: _row, seenIn: _seenIn, ...servedContract } = contract;
     return { ...referred, "x-devboxes": servedContract };
   };
   const paths = Object.fromEntries(
