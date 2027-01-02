@@ -118,8 +118,8 @@ boundaries, not compatibility guarantees for retired protocols.
   before it reaches the API.
 - `apps/firops-api/src/execution/logins.ts` owns the callbacks for signing in to
   websites: `/login-token` gives the login token once for each attempt, `/logins`
-  lists the logins that the Run's Blueprint names, and `/login` answers the
-  values of one. `/login` takes the Task's credential and the login token
+  lists the website logins that the Run's Blueprint names, and `/login` answers
+  the values of one, or of the login that the Blueprint names for an MCP server. `/login` takes the Task's credential and the login token
   together, the token in the header `devboxes-login`, which the relay passes on.
   `execution/login-token.ts` signs and checks it.
 - `apps/firops-api/src/execution/tool-cache.ts` owns the tool cache callbacks:
