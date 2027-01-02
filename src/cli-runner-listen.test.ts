@@ -1220,6 +1220,7 @@ describe("devboxes runner listen", () => {
 
   const size = (TotalSize: number) => () => Response.json({ ImageUsage: { TotalSize } });
   const noneLeft = () => Response.json({ ImageUsage: { TotalCount: 0 } });
+  const sizeBeforeApi152 = (LayersSize: number) => () => Response.json({ LayersSize });
   const sizeRefused = () =>
     Response.json(
       { message: "failed to calculate image disk usage: NotFound: snapshot a-init-key" },
@@ -1234,6 +1235,13 @@ describe("devboxes runner listen", () => {
       refusal: claimRefusal(401, "RUNNER_REMOVED"),
       removed: [ownOld],
       says: "Removed old workspaces and freed 1.4 GB.",
+    },
+    {
+      when: "it was removed from devboxes, and Docker is older than API 1.52",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: sizeBeforeApi152(3e9), after: sizeBeforeApi152(2.6e9) },
+      removed: [ownOld],
+      says: "Removed old workspaces and freed 400 MB.",
     },
     {
       when: "it was removed from devboxes, and Docker refuses the images' size before",
