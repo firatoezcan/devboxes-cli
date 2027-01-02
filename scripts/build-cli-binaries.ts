@@ -65,7 +65,7 @@ for (const platform of platforms) {
       : join(outdir, platform.replace("/", "-"), filename);
 
   await buildProgram({
-    entrypoints: [join(packageRoot, "src/cli.ts")],
+    entrypoints: [join(import.meta.dir, "../src/cli.ts")],
     compile: { outfile, target, autoloadDotenv: false, autoloadBunfig: false },
     sourcemap: "external",
     define: { "globalThis.DEVBOXES_DEFAULT_API_ORIGIN": '"https://api.devboxes.ai"' },
