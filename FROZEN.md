@@ -449,7 +449,8 @@ Configured local MCP servers and formatters run as separate uid 1001 processes.
 The executor itself connects to configured remote MCP servers and downloads
 skills from configured URLs. On a Runner, it also sends the agent's web searches
 to Exa at `mcp.exa.ai` while the Organization has web search on. Those requests carry only values from the configuration
-and the agent.
+and the agent, and to an MCP server that the Run's Blueprint names also the
+secret that the Blueprint names for it, in the `Authorization` header.
 
 The existing Workspace Image qualification owner verifies the native runtime
 against the builder's reference image, the image that installs nothing at the
