@@ -58,7 +58,11 @@ boundaries, not compatibility guarantees for retired protocols.
   the release channel, at most once every five minutes for all Runners, or
   null when that read failed. `devboxes runner listen` downloads a new one
   into its cache without waiting for it, so the first Task after a release
-  finds it there.
+  finds it there. A claimed Task names its Project, and once the Task has
+  started, `listen` removes the older workspaces that it downloaded for that
+  Project (DEC-runner-removes-old-workspaces). The credential of a Runner that
+  was removed gets 401 `RUNNER_REMOVED`, and any other that isn't accepted 401
+  `RUNNER_TOKEN_REVOKED`. `listen` ends on both.
 - `apps/firops-api/src/execution/runners.ts` owns
   `/api/internal/execution/runners` claims, assignments, stop reports, the
   Runner's events stream, and Runner heartbeat expiry. `listen` asks
