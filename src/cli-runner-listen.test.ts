@@ -24,6 +24,9 @@ describe("devboxes runner listen", () => {
   const workspaces: string[] = [];
   const imageRemovals: string[] = [];
   let removalFails = false;
+  let imagesSize: Record<"before" | "after", () => Response>;
+  type RemovalAnswer = { Untagged?: string; Deleted?: string }[];
+  let removalAnswer: RemovalAnswer;
   let imagePulls = 0;
   let stalledPull: ReturnType<typeof Promise.withResolvers<void>> | null = null;
   // @ts-expect-error
@@ -73,16 +76,14 @@ describe("devboxes runner listen", () => {
       if (/\/containers\/[^/]+\/json$/.test(pathname))
         return Response.json({ message: "No such container" }, { status: 404 });
       if (pathname.endsWith("/system/df"))
-        return Response.json({
-          ImageUsage: imageRemovals.length === 0 ? { TotalSize: 1.4e9 } : { TotalCount: 0 },
-        });
+        return (imageRemovals.length === 0 ? imagesSize.before : imagesSize.after)();
       if (pathname.endsWith("/images/json"))
         return Response.json(workspaces.map((name) => ({ Id: name, RepoTags: [name] })));
       if (pathname.includes("/images/") && request.method === "DELETE") {
         imageRemovals.push(decodeURIComponent(pathname.split("/images/")[1]!));
         return removalFails
           ? Response.json({ message: "The disk can't be written." }, { status: 500 })
-          : Response.json([]);
+          : Response.json(removalAnswer);
       }
       if (/\/images\/.+\/json$/.test(pathname))
         return Response.json({ message: "No such image" }, { status: 404 });
@@ -1217,12 +1218,50 @@ describe("devboxes runner listen", () => {
     Response.json({ error: { code, message: "Refused." } }, { status });
   const ownOld = `devboxes-workspace:${fixtureRunnerId}-a-project-old`;
 
+  const size = (TotalSize: number) => () => Response.json({ ImageUsage: { TotalSize } });
+  const noneLeft = () => Response.json({ ImageUsage: { TotalCount: 0 } });
+  const sizeRefused = () =>
+    Response.json(
+      { message: "failed to calculate image disk usage: NotFound: snapshot a-init-key" },
+      { status: 404 },
+    );
+  const onlyUnnamed: RemovalAnswer = [{ Untagged: ownOld }];
+  const gone: RemovalAnswer = [...onlyUnnamed, { Deleted: "sha256:old" }];
+
   it.each([
     {
       when: "it was removed from devboxes",
       refusal: claimRefusal(401, "RUNNER_REMOVED"),
       removed: [ownOld],
       says: "Removed old workspaces and freed 1.4 GB.",
+    },
+    {
+      when: "it was removed from devboxes, and Docker refuses the images' size before",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: sizeRefused, after: size(3e9) },
+      removed: [ownOld],
+      says: "Removed old workspaces.",
+    },
+    {
+      when: "it was removed from devboxes, and Docker refuses the images' size afterwards",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: size(3e9), after: sizeRefused },
+      removed: [ownOld],
+      says: "Removed old workspaces.",
+    },
+    {
+      when: "it was removed from devboxes, and somebody downloads more meanwhile",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      sizes: { before: size(3e9), after: size(4e9) },
+      removed: [ownOld],
+      says: "Removed old workspaces.",
+    },
+    {
+      when: "it was removed from devboxes, and the image has another name",
+      refusal: claimRefusal(401, "RUNNER_REMOVED"),
+      answer: onlyUnnamed,
+      removed: [ownOld],
+      says: null,
     },
     {
       when: "it was removed from devboxes, and Docker can't remove them",
@@ -1245,8 +1284,17 @@ describe("devboxes runner listen", () => {
     },
   ])(
     "removes these of its workspaces when it ends because $when: $removed",
-    async ({ refusal, fails = false, removed, says }) => {
+    async ({
+      refusal,
+      fails = false,
+      sizes = { before: size(1.4e9), after: noneLeft },
+      answer = gone,
+      removed,
+      says,
+    }) => {
       removalFails = fails;
+      imagesSize = sizes;
+      removalAnswer = answer;
       workspaces.push(ownOld, "devboxes-workspace:another-runner-old", "somebodys-own:1");
       imageRemovals.length = 0;
       let claims = 0;
